@@ -1,0 +1,161 @@
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const piCli = join(
+  dirname(
+    fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")),
+  ),
+  "cli.js",
+);
+
+export interface ToolResult {
+  text: string;
+  isError: boolean;
+}
+
+/** A real Pi process with only this extension and the scripted model, in directories of its own. */
+export class TestPi {
+  readonly root = realpathSync(mkdtempSync(join(tmpdir(), "pi-handoff-test-")));
+  readonly cwd = join(this.root, "project");
+  private readonly child: ChildProcess;
+  private readonly events: any[] = [];
+  private listeners: (() => void)[] = [];
+  private nextId = 0;
+  private stderr = "";
+
+  constructor() {
+    mkdirSync(this.cwd);
+    const { PI_HANDOFF_OUTGOING: _, ...env } = process.env;
+    this.child = spawn(
+      process.execPath,
+      [
+        piCli,
+        ...["--mode", "rpc", "--offline", "-ne"],
+        ...["-e", join(here, "../src/index.ts")],
+        ...["-e", join(here, "scripted-provider.ts")],
+        ...["--model", "scripted/chosen"],
+      ],
+      {
+        cwd: this.cwd,
+        env: { ...env, PI_CODING_AGENT_DIR: join(this.root, "agent") },
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+    this.child.stderr!.on("data", (data) => (this.stderr += data));
+    let buffer = "";
+    this.child.stdout!.setEncoding("utf8").on("data", (chunk) => {
+      buffer += chunk;
+      const lines = buffer.split("\n");
+      buffer = lines.pop()!;
+      this.events.push(...lines.filter(Boolean).map((l) => JSON.parse(l)));
+      for (const listener of this.listeners) listener();
+    });
+  }
+
+  async command(command: object): Promise<any> {
+    const id = `test-${this.nextId++}`;
+    this.child.stdin!.write(`${JSON.stringify({ id, ...command })}\n`);
+    const response = await this.waitFor(
+      (event) => event.type === "response" && event.id === id,
+      0,
+    );
+    if (!response.success) throw new Error(response.error);
+    return response.data;
+  }
+
+  /** Sends a prompt and waits until the run it starts has ended. */
+  async prompt(message: string): Promise<void> {
+    const from = this.events.length;
+    await this.command({ type: "prompt", message });
+    await this.waitFor((event) => event.type === "agent_settled", from);
+  }
+
+  /** Has the model call the handoff tool, and returns what the tool gave back. */
+  async handoff(args: object): Promise<ToolResult> {
+    const from = this.events.length;
+    await this.command({ type: "prompt", message: callHandoff(args) });
+    const end = await this.waitFor(
+      (event) => event.type === "tool_execution_end",
+      from,
+    );
+    await this.waitFor((event) => event.type === "agent_settled", from);
+    return { text: end.result.content[0].text, isError: end.isError };
+  }
+
+  /** Runs the whole switch, up to the new session having had its first message. */
+  async switchSession(focus = ""): Promise<void> {
+    await this.prompt(`/handoff ${focus}`);
+    const before = (await this.state()).sessionFile;
+    await this.handoff({ action: "ready" });
+    await until(async () => {
+      const state = await this.state();
+      return (
+        state.sessionFile !== before &&
+        !state.isStreaming &&
+        (await this.messages()).at(-1)?.role === "assistant"
+      );
+    });
+  }
+
+  state(): Promise<any> {
+    return this.command({ type: "get_state" });
+  }
+
+  async messages(): Promise<any[]> {
+    return (await this.command({ type: "get_messages" })).messages;
+  }
+
+  /** The hidden Pi processes this one has started. */
+  outgoingPids(): string[] {
+    try {
+      return execFileSync("pgrep", ["-P", String(this.child.pid)])
+        .toString()
+        .trim()
+        .split("\n");
+    } catch {
+      return [];
+    }
+  }
+
+  dispose(): void {
+    this.child.kill("SIGTERM");
+    rmSync(this.root, { recursive: true, force: true, maxRetries: 5 });
+  }
+
+  private waitFor(match: (event: any) => boolean, from: number): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.listeners = this.listeners.filter((l) => l !== check);
+      };
+      const check = () => {
+        const event = this.events.slice(from).find(match);
+        if (event) (done(), resolve(event));
+      };
+      const timer = setTimeout(() => {
+        done();
+        reject(new Error(`Timed out. ${this.stderr}`));
+      }, 15_000);
+      this.listeners.push(check);
+      check();
+    });
+  }
+}
+
+// The scripted model of the calling session must not act on words meant for the old one.
+export const callHandoff = (args: object) =>
+  `CALL handoff ${JSON.stringify(args).replace("HANG", "H\\u0041NG").replace("FAIL", "F\\u0041IL")}`;
+
+export async function until(
+  condition: () => boolean | Promise<boolean>,
+): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (!(await condition())) {
+    if (Date.now() > deadline) throw new Error("The condition never held.");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}

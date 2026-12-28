@@ -9,6 +9,7 @@ const STDERR_LIMIT = 4000;
 export interface OutgoingOptions {
   sessionFile: string;
   cwd: string;
+  provider?: string;
   model?: string;
   thinking?: string;
   extraArgs?: string[];
@@ -75,14 +76,21 @@ export class OutgoingSession {
   }
 
   private start(): ChildProcess {
-    const { sessionFile, cwd, model, thinking, extraArgs = [] } = this.options;
+    const {
+      sessionFile,
+      cwd,
+      provider,
+      model,
+      thinking,
+      extraArgs = [],
+    } = this.options;
     const args = [
       process.argv[1]!,
       "--mode",
       "rpc",
       "--session",
       sessionFile,
-      ...(model ? ["--model", model] : []),
+      ...(provider && model ? ["--provider", provider, "--model", model] : []),
       ...(thinking ? ["--thinking", thinking] : []),
       ...extraArgs,
     ];

@@ -1,0 +1,114 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  createAssistantMessageEventStream,
+  type AssistantMessage,
+} from "@earendil-works/pi-ai";
+
+/**
+ * A fake model that does what the last message says:
+ * - "CALL <tool> <json>" calls that tool, then repeats the tool's result.
+ * - "HANG" never answers, and "FAIL" fails.
+ * - Anything else is answered with the conversation's first message and the number of user messages.
+ */
+export default function scriptedProvider(pi: ExtensionAPI): void {
+  pi.registerCommand("test-reload", {
+    handler: async (_args, ctx) => ctx.reload(),
+  });
+
+  // The reopened session has nobody to answer this; it goes on only if the dialog is declined.
+  if (process.env.PI_HANDOFF_OUTGOING)
+    pi.on("before_agent_start", async (_event, ctx) => {
+      await ctx.ui.confirm("Test", "Is anybody there?");
+    });
+
+  pi.registerProvider("scripted", {
+    name: "Scripted",
+    baseUrl: "http://127.0.0.1:1",
+    api: "scripted-api",
+    apiKey: "dummy",
+    models: ["default", "chosen"].map((id) => ({
+      id,
+      name: id,
+      input: ["text"],
+      reasoning: true,
+      contextWindow: 100_000,
+      maxTokens: 1_000,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    })),
+    streamSimple(model: any, context: any, options: any) {
+      const stream = createAssistantMessageEventStream();
+      const users = context.messages.filter((m: any) => m.role === "user");
+      const last = context.messages.at(-1);
+      const text = textOf(last);
+      const message: AssistantMessage = {
+        role: "assistant",
+        content: [],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage: {
+          input: 1,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: "stop",
+        timestamp: Date.now(),
+      };
+      const fail = (reason: "error" | "aborted", errorMessage: string) => {
+        message.stopReason = reason;
+        message.errorMessage = errorMessage;
+        stream.push({ type: "error", reason, error: message });
+        stream.end();
+      };
+      const call =
+        last.role === "user" && text.match(/CALL (\w+) (\{.*\})(?:\n|$)/);
+      queueMicrotask(() => {
+        stream.push({ type: "start", partial: message });
+        if (last.role === "user" && text.includes("HANG")) {
+          options?.signal?.addEventListener("abort", () =>
+            fail("aborted", "aborted"),
+          );
+          return;
+        }
+        if (last.role === "user" && text.includes("FAIL"))
+          return fail("error", "scripted failure");
+        if (call) {
+          message.stopReason = "toolUse";
+          message.content.push({
+            type: "toolCall",
+            id: `call-${Date.now()}`,
+            name: call[1]!,
+            arguments: JSON.parse(call[2]!),
+          });
+        } else {
+          message.content.push({
+            type: "text",
+            text:
+              last.role === "toolResult"
+                ? `Tool said: ${text}`
+                : `First message: ${textOf(users[0])} (${users.length} in all)`,
+          });
+        }
+        stream.push({
+          type: "done",
+          reason: message.stopReason as "stop" | "toolUse",
+          message,
+        });
+        stream.end();
+      });
+      return stream;
+    },
+  } as any);
+}
+
+function textOf(message: any): string {
+  return typeof message.content === "string"
+    ? message.content
+    : message.content
+        .filter((part: any) => part.type === "text")
+        .map((part: any) => part.text)
+        .join("\n");
+}

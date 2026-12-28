@@ -1,0 +1,29 @@
+# pi-handoff
+
+A [Pi](https://pi.dev) extension that replaces a full session with a fresh one, as an alternative to compaction. The new session questions the old one before it carries on.
+
+## Usage
+
+```text
+/handoff [focus]
+/handoff cancel
+```
+
+1. The current session wraps up: it finishes its step, commits and updates the plan.
+2. Pi switches to a fresh session in the same window, on the same model and thinking level.
+3. The new session onboards and asks for a handoff. The old one answers from its full context, reopened in a hidden Pi process.
+4. The new session sends back its understanding, and the old one corrects it.
+5. The hidden process closes, and the new session reports and continues the work you had already authorized.
+
+`cancel` works until the switch. The old session stays on disk and can be reopened with `/resume` once the handoff has finished.
+
+The old session is read-only: every tool except `read` is blocked. Its tools stay listed, because removing them would miss the prompt cache and reread the whole context at full price.
+
+## Development
+
+```bash
+pnpm run typecheck
+pnpm run test          # real Pi processes with a scripted model, no network
+pnpm run format:check
+node scripts/live.mjs <provider/model>   # a whole handoff on a real model, which costs tokens
+```

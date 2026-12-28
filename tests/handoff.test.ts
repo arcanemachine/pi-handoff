@@ -1,0 +1,196 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { callHandoff, TestPi, until } from "./harness.js";
+
+const SECRET = "the old session's secret";
+
+let pi: TestPi;
+
+beforeEach(async () => {
+  pi = new TestPi();
+  await pi.prompt(SECRET);
+});
+
+afterEach(() => pi.dispose());
+
+describe("wrapping up", () => {
+  it("stays in the session until the agent is ready", async () => {
+    const before = await pi.state();
+
+    await pi.prompt("/handoff");
+
+    // The agent was asked to wrap up, in the same session.
+    expect((await pi.state()).sessionFile).toBe(before.sessionFile);
+    expect(JSON.stringify(await pi.messages())).toContain("Wrap up now");
+  });
+
+  it("refuses a handoff the user didn't start", async () => {
+    const before = await pi.state();
+
+    const result = await pi.handoff({ action: "ready" });
+
+    expect(result.isError).toBe(true);
+    expect((await pi.state()).sessionFile).toBe(before.sessionFile);
+  });
+
+  it("refuses to switch after the user cancels", async () => {
+    await pi.prompt("/handoff");
+    await pi.command({ type: "prompt", message: "/handoff cancel" });
+
+    expect((await pi.handoff({ action: "ready" })).isError).toBe(true);
+  });
+});
+
+describe("switching", () => {
+  it("starts a fresh session linked to the old one", async () => {
+    const before = await pi.state();
+
+    await pi.switchSession();
+
+    // Nothing of the old conversation comes along, but its file is recorded.
+    const { sessionFile } = await pi.state();
+    expect(JSON.stringify(await pi.messages())).not.toContain(SECRET);
+    const header = JSON.parse(
+      readFileSync(sessionFile, "utf8").split("\n")[0]!,
+    );
+    expect(header.parentSession).toBe(before.sessionFile);
+  });
+
+  it("keeps the model and thinking level picked during the session", async () => {
+    await pi.command({
+      type: "set_model",
+      provider: "scripted",
+      modelId: "default",
+    });
+
+    await pi.command({ type: "set_thinking_level", level: "high" });
+    // Sanity check: the level differs from the one Pi started with.
+    expect((await pi.state()).thinkingLevel).toBe("high");
+
+    await pi.switchSession();
+
+    expect(await pi.state()).toMatchObject({
+      model: { id: "default" },
+      thinkingLevel: "high",
+    });
+  });
+
+  it("passes the user's focus to the new session", async () => {
+    await pi.switchSession("the login bug");
+
+    expect(JSON.stringify(await pi.messages())).toContain("the login bug");
+  });
+});
+
+describe("the exchange", () => {
+  beforeEach(() => pi.switchSession());
+
+  it("answers from the old session's context", async () => {
+    const result = await pi.handoff({ action: "request", message: "Hello" });
+
+    expect(result).toMatchObject({ isError: false });
+    expect(result.text).toContain(SECRET);
+  });
+
+  it("continues one conversation across calls", async () => {
+    const count = (text: string) => Number(text.match(/\((\d+) in all\)/)![1]);
+    const first = await pi.handoff({ action: "request", message: "Hello" });
+    const second = await pi.handoff({ action: "reply", message: "Right?" });
+
+    expect(count(second.text)).toBe(count(first.text) + 1);
+  });
+
+  it("keeps the old session from changing files", async () => {
+    const result = await pi.handoff({
+      action: "reply",
+      message: 'CALL write {"path":"new.txt","content":"x"}',
+    });
+
+    expect(result.text).toContain("read-only");
+    expect(existsSync(join(pi.cwd, "new.txt"))).toBe(false);
+  });
+
+  it("lets the old session read files", async () => {
+    const file = (await pi.state()).sessionFile;
+
+    const result = await pi.handoff({
+      action: "reply",
+      message: `CALL read {"path":"${file}","limit":1}`,
+    });
+
+    expect(result.text).toContain("parentSession");
+  });
+
+  it("requires a message", async () => {
+    expect((await pi.handoff({ action: "request" })).isError).toBe(true);
+  });
+
+  it("reports the old session's failure", async () => {
+    const result = await pi.handoff({ action: "reply", message: "FAIL" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("scripted failure");
+  });
+
+  it("works again after the user interrupts it", async () => {
+    // Interrupt while the old session is still answering.
+    await pi.command({
+      type: "prompt",
+      message: callHandoff({ action: "reply", message: "HANG" }),
+    });
+    await until(() => pi.outgoingPids().length > 0);
+    await pi.command({ type: "abort" });
+    await until(() => pi.outgoingPids().length === 0);
+
+    const result = await pi.handoff({ action: "reply", message: "Again" });
+
+    expect(result.text).toContain(SECRET);
+  });
+
+  it("works after a reload", async () => {
+    await pi.handoff({ action: "request", message: "Hello" });
+    await pi.command({ type: "prompt", message: "/test-reload" });
+    // The reload closes the old session's process; the next call reopens it.
+    await until(() => pi.outgoingPids().length === 0);
+
+    const result = await pi.handoff({ action: "reply", message: "Again" });
+
+    expect(result.text).toContain(SECRET);
+  });
+});
+
+describe("finishing", () => {
+  beforeEach(async () => {
+    await pi.switchSession("first focus");
+    await pi.handoff({ action: "request", message: "Hello" });
+  });
+
+  it("closes the old session's process", async () => {
+    // Sanity check: it is running.
+    expect(pi.outgoingPids()).toHaveLength(1);
+
+    await pi.handoff({ action: "finish" });
+
+    await until(() => pi.outgoingPids().length === 0);
+  });
+
+  it("ends the exchange", async () => {
+    await pi.handoff({ action: "finish" });
+
+    const result = await pi.handoff({ action: "reply", message: "Hello?" });
+
+    expect(result.isError).toBe(true);
+  });
+
+  it("lets the new session hand off in turn", async () => {
+    await pi.handoff({ action: "finish" });
+    await pi.switchSession("second focus");
+
+    // The answer comes from the second session, whose first message was its kickoff.
+    const result = await pi.handoff({ action: "request", message: "Hello" });
+
+    expect(result.text).toContain("first focus");
+    expect(result.text).not.toContain(SECRET);
+  });
+});

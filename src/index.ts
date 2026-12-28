@@ -19,8 +19,9 @@ const SWITCH_ARG = "--switch";
 /** Kept in the new session, so the exchange survives a reload. */
 interface Link {
   sessionFile: string;
+  provider?: string;
   model?: string;
-  thinking?: string;
+  thinking: ReturnType<ExtensionAPI["getThinkingLevel"]>;
   focus: string;
   finished: boolean;
 }
@@ -77,7 +78,8 @@ export default function piHandoff(pi: ExtensionAPI): void {
     const thinking = pi.getThinkingLevel();
     const link: Link = {
       sessionFile: ctx.sessionManager.getSessionFile()!,
-      model: model && `${model.provider}/${model.id}`,
+      provider: model?.provider,
+      model: model?.id,
       thinking,
       focus,
       finished: false,
@@ -85,8 +87,6 @@ export default function piHandoff(pi: ExtensionAPI): void {
     const result = await ctx.newSession({
       parentSession: link.sessionFile,
       setup: async (manager) => {
-        if (model) manager.appendModelChange(model.provider, model.id);
-        manager.appendThinkingLevelChange(thinking);
         manager.appendCustomEntry(ENTRY_TYPE, link);
       },
       withSession: async (next) => {
@@ -102,6 +102,19 @@ export default function piHandoff(pi: ExtensionAPI): void {
       pi.sendUserMessage(`/handoff ${SWITCH_ARG}`, {
         expandPromptTemplates: true,
       });
+  });
+
+  // Pi starts a new session on its default model, so carry over the one in use.
+  pi.on("session_start", async ({ reason }, ctx) => {
+    const link = reason === "new" && findLink(ctx);
+    if (!link) return;
+    const model =
+      link.provider &&
+      link.model &&
+      ctx.modelRegistry.find(link.provider, link.model);
+    if (model && !(await pi.setModel(model)))
+      ctx.ui.notify(`No access to ${link.model}.`, "warning");
+    pi.setThinkingLevel(link.thinking);
   });
 
   pi.on("session_shutdown", () => outgoing?.stop());
