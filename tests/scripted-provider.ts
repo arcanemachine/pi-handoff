@@ -15,6 +15,10 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
     handler: async (_args, ctx) => ctx.reload(),
   });
 
+  pi.registerCommand("test-name", {
+    handler: async (args) => pi.setSessionName(args),
+  });
+
   // The reopened session has nobody to answer this; it goes on only if the dialog is declined.
   if (process.env.PI_HANDOFF_OUTGOING)
     pi.on("before_agent_start", async (_event, ctx) => {

@@ -9,9 +9,9 @@ Wrap up now:
 - Commit finished work where the project's rules allow it, and bring the plan and other working documents up to date.
 - Stop background work, or write down what is still running and who owns it.
 
-If something needs the user first, ask and wait. Once you are wrapped up, call the handoff tool with action "ready". Do not write the handoff itself; your successor will ask for it.${focusLine(focus)}`;
+If something needs the user first, ask and wait. Once you are wrapped up, call the handoff tool with action "ready". If the new session needs slash commands to be set up as you are, pass them in commands: for example, if you are on the inter-agent bus, "/inter-agent connect <your name>", which is free once you are gone. Only restore what the user set up here; never grant new permissions. Do not write the handoff itself; your successor will ask for it.${focusLine(focus)}`;
 
-export const kickoffPrompt = (focus: string) =>
+export const kickoffPrompt = (focus: string, commands: string[]) =>
   `You are taking over from the previous session in this window, which reached the end of its useful context. The user started this handoff, and its work is now yours. It is still available, read-only, through the handoff tool.
 
 1. Onboard as the project's instructions say.
@@ -20,9 +20,9 @@ export const kickoffPrompt = (focus: string) =>
 4. Call handoff with action "reply". Give your understanding of the mission, the state, the next step and what the user has authorized, with your remaining questions and anything that conflicts with what you read. One reply is usually enough, since each answer makes it reread its whole context; send another only if something is still wrong or unclear.
 5. Call handoff with action "finish", then give the user a short report: current state, open work and next step.
 
-If other agents knew the previous session by name, keep that name if you have it or can take it; if it is in use, take the next number (leader, leader-2). Tell those agents about the change. If only the user can set the name, say so in your report.
+If other agents knew the previous session by name, check that you have it, and tell those agents you have taken over. If you could not get it, say so in your report.
 
-Then continue the work the user had already authorized. Stop and ask if the next step needs their decision or approval. Treat the handoff as a colleague's account and check claims that matter.${focusLine(focus)}`;
+Then continue the work the user had already authorized. Stop and ask if the next step needs their decision or approval. Treat the handoff as a colleague's account and check claims that matter.${commands.length ? `\n\nAlready run for you: ${commands.join(", ")}` : ""}${focusLine(focus)}`;
 
 export const requestPrompt = (progress: string, focus: string) =>
   `I am the new session that has taken over your work. You are now read-only: only the read tool works, and you must not continue the work. Answer from what you know, as plain text: I receive exactly what you write, so do not use the handoff tool or any messaging tool to reply.

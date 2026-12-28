@@ -87,10 +87,10 @@ export class TestPi {
   }
 
   /** Runs the whole switch, up to the new session having had its first message. */
-  async switchSession(focus = ""): Promise<void> {
+  async switchSession(focus = "", commands: string[] = []): Promise<void> {
     await this.prompt(`/handoff ${focus}`);
     const before = (await this.state()).sessionFile;
-    await this.handoff({ action: "ready" });
+    await this.handoff({ action: "ready", commands });
     await until(async () => {
       const state = await this.state();
       return (

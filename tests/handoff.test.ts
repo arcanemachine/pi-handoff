@@ -76,6 +76,12 @@ describe("switching", () => {
     });
   });
 
+  it("runs the commands the old session asks for", async () => {
+    await pi.switchSession("", ["/test-name successor"]);
+
+    expect((await pi.state()).sessionName).toBe("successor");
+  });
+
   it("passes the user's focus to the new session", async () => {
     await pi.switchSession("the login bug");
 

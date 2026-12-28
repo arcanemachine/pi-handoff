@@ -30,7 +30,9 @@ interface Link {
 
 export default function piHandoff(pi: ExtensionAPI): void {
   const isOutgoing = process.env[OUTGOING_ENV] === "1";
-  let pending: { focus: string; ready: boolean } | undefined;
+  let pending:
+    | { focus: string; ready: boolean; commands: string[] }
+    | undefined;
   let outgoing: OutgoingSession | undefined;
 
   // Same tools as before, blocked here: removing any would miss the prompt cache.
@@ -65,7 +67,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
         pending = undefined;
         return;
       }
-      pending = { focus: args.trim(), ready: false };
+      pending = { focus: args.trim(), ready: false, commands: [] };
       pi.sendUserMessage(wrapUpPrompt(pending.focus), {
         deliverAs: "followUp",
       });
@@ -74,7 +76,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
 
   async function switchSession(ctx: ExtensionCommandContext): Promise<void> {
     await ctx.waitForIdle();
-    const { focus } = pending!;
+    const { focus, commands } = pending!;
     pending = undefined;
     const model = ctx.model;
     const thinking = pi.getThinkingLevel();
@@ -93,7 +95,11 @@ export default function piHandoff(pi: ExtensionAPI): void {
         manager.appendCustomEntry(ENTRY_TYPE, link);
       },
       withSession: async (next) => {
-        await next.sendUserMessage(kickoffPrompt(focus));
+        for (const command of commands) {
+          next.ui.notify(`Running ${command}`, "info");
+          await next.sendUserMessage(command, { expandPromptTemplates: true });
+        }
+        await next.sendUserMessage(kickoffPrompt(focus, commands));
       },
     });
     if (result.cancelled) ctx.ui.notify("Handoff cancelled.", "warning");
@@ -135,13 +141,20 @@ export default function piHandoff(pi: ExtensionAPI): void {
             "request: what you have read and done; reply: your understanding and questions",
         }),
       ),
+      commands: Type.Optional(
+        Type.Array(Type.String({ pattern: "^/" }), {
+          description:
+            "ready: slash commands the new session runs first, such as rejoining a message bus",
+        }),
+      ),
     }),
     executionMode: "sequential",
-    async execute(_id, { action, message }, signal, _onUpdate, ctx) {
+    async execute(_id, { action, message, commands }, signal, _onUpdate, ctx) {
       if (action === "ready") {
         if (!pending)
           throw new Error("No handoff is pending. Only the user starts one.");
         pending.ready = true;
+        pending.commands = commands ?? [];
         return {
           content: [{ type: "text", text: "Switching to the new session." }],
           details: undefined,

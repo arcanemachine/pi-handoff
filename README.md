@@ -12,6 +12,7 @@ A [Pi](https://pi.dev) extension that replaces a full session with a fresh one, 
 1. The current session wraps up: it finishes its step, commits and updates the plan.
 2. Pi switches to a fresh session in the same window, on the same model and thinking level.
 3. The new session onboards and asks for a handoff. The old one answers from its full context, reopened in a hidden Pi process.
+   Setup that was typed into the old session, such as `/inter-agent connect <name>`, is run again in the new one when the old session asks for it.
 4. The new session sends back its understanding, and the old one corrects it.
 5. The hidden process closes, and the new session reports and continues the work you had already authorized.
 
