@@ -237,3 +237,47 @@ describe("finishing", () => {
     expect(result.text).not.toContain(SECRET);
   });
 });
+
+describe("starting without the user", () => {
+  it("is refused by default", async () => {
+    expect((await pi.handoff({ action: "start" })).isError).toBe(true);
+    // Nothing is pending either, so the session can't switch.
+    expect((await pi.handoff({ action: "ready" })).isError).toBe(true);
+  });
+
+  describe("with --handoff-allow", () => {
+    beforeEach(async () => {
+      pi.dispose();
+      pi = new TestPi(["--handoff-allow"]);
+      await pi.prompt(SECRET);
+    });
+
+    it("asks the agent to wrap up", async () => {
+      const result = await pi.handoff({ action: "start" });
+
+      expect(result).toMatchObject({ isError: false });
+      expect(result.text).toContain("Wrap up now");
+    });
+
+    it("switches once the agent is ready", async () => {
+      await pi.handoff({ action: "start", message: "the login bug" });
+      await pi.finishSwitch();
+
+      // The new session has the focus, and can question the old one.
+      expect(JSON.stringify(await pi.messages())).toContain("the login bug");
+      const result = await pi.handoff({ action: "request", message: "Hello" });
+      expect(result.text).toContain(SECRET);
+    });
+
+    it("lets the new session start one only after finishing its own", async () => {
+      await pi.handoff({ action: "start" });
+      await pi.finishSwitch();
+      const early = await pi.handoff({ action: "start" });
+      await pi.handoff({ action: "reply", message: "Right?" });
+      await pi.handoff({ action: "finish" });
+      const late = await pi.handoff({ action: "start" });
+
+      expect([early.isError, late.isError]).toEqual([true, false]);
+    });
+  });
+});

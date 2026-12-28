@@ -24,6 +24,14 @@ Or load it from a local clone with `pi -e /path/to/pi-handoff/src/index.ts`.
 4. The new session sends back its understanding, and the old one corrects it.
 5. The hidden process closes, and the new session reports and continues the work you had already authorized.
 
+### Letting the agent start it
+
+```bash
+pi --handoff-allow
+```
+
+The agent can then start a handoff itself, with the same steps. It is off by default. Tell the agent when to do it, for example in your project's instructions. The flag also applies to the sessions that follow in the same window.
+
 `cancel` works until the switch. The old session stays on disk and can be reopened with `/resume` once the handoff has finished.
 
 The old session is read-only: every tool except `read` is blocked. Its tools stay listed, because removing them would miss the prompt cache and reread the whole context at full price.

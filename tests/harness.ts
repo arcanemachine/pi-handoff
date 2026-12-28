@@ -27,7 +27,7 @@ export class TestPi {
   private nextId = 0;
   private stderr = "";
 
-  constructor() {
+  constructor(flags: string[] = []) {
     mkdirSync(this.cwd);
     const { PI_HANDOFF_OUTGOING: _, ...env } = process.env;
     this.child = spawn(
@@ -38,6 +38,7 @@ export class TestPi {
         ...["-e", join(here, "../src/index.ts")],
         ...["-e", join(here, "scripted-provider.ts")],
         ...["--model", "scripted/chosen"],
+        ...flags,
       ],
       {
         cwd: this.cwd,
@@ -89,6 +90,11 @@ export class TestPi {
   /** Runs the whole switch, up to the new session having had its first message. */
   async switchSession(focus = "", commands: string[] = []): Promise<void> {
     await this.prompt(`/handoff ${focus}`);
+    await this.finishSwitch(commands);
+  }
+
+  /** Says the old session is ready, and waits for the new one to have had its first message. */
+  async finishSwitch(commands: string[] = []): Promise<void> {
     const before = (await this.state()).sessionFile;
     await this.handoff({ action: "ready", commands });
     await until(async () => {

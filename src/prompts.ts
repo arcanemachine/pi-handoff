@@ -1,8 +1,7 @@
-const focusLine = (focus: string) =>
-  focus ? `\n\nThe user asked to focus on: ${focus}` : "";
+const focusLine = (focus: string) => (focus ? `\n\nFocus on: ${focus}` : "");
 
 export const wrapUpPrompt = (focus: string) =>
-  `The user is handing this session off to a fresh one, which will replace it in this window. Afterwards you stay available, read-only, to answer its questions.
+  `This session is being handed off to a fresh one, which will replace it in this window. Afterwards you stay available, read-only, to answer its questions.
 
 Wrap up now:
 - Finish or stop the current step at a safe point. Start nothing new.
@@ -12,7 +11,7 @@ Wrap up now:
 If something needs the user first, ask and wait. Once you are wrapped up, call the handoff tool with action "ready". The new session should have the same setup and permissions as this one, unless the user says otherwise. Pass any slash commands that takes in commands: for example, if you are on the inter-agent bus, "/inter-agent connect <your name>", which is free once you are gone. Do not write the handoff itself; your successor will ask for it.${focusLine(focus)}`;
 
 export const kickoffPrompt = (focus: string, commands: string[]) =>
-  `You are taking over from the previous session in this window, which reached the end of its useful context. The user started this handoff, and its work is now yours. It is still available, read-only, through the handoff tool.
+  `You are taking over from the previous session in this window, which reached the end of its useful context. The user approved this handoff, and its work is now yours. It is still available, read-only, through the handoff tool.
 
 1. Onboard as the project's instructions say.
 2. Call handoff with action "request". In the message, say what you have read and done so far.

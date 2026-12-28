@@ -15,6 +15,7 @@ import {
 
 const ENTRY_TYPE = "pi-handoff";
 const SWITCH_ARG = "--switch";
+const ALLOW_FLAG = "handoff-allow";
 
 /** Kept in the new session, so the exchange survives a reload. */
 interface Link {
@@ -51,6 +52,12 @@ export default function piHandoff(pi: ExtensionAPI): void {
           },
     );
   }
+
+  pi.registerFlag(ALLOW_FLAG, {
+    description: "Let the agent start a handoff itself",
+    type: "boolean",
+    default: false,
+  });
 
   pi.registerCommand("handoff", {
     description: "Hand this session off to a fresh one in the same window",
@@ -151,13 +158,19 @@ export default function piHandoff(pi: ExtensionAPI): void {
     name: "handoff",
     label: "Handoff",
     description:
-      "Session handoff started by the user with /handoff. Outgoing session: ready. New session: request, then reply until confirmed, then finish.",
+      "Hand this session off to a fresh one, which can question it. Started by the user with /handoff, or by you with start if they launched Pi with --handoff-allow. Outgoing session: ready. New session: request, then reply until confirmed, then finish.",
     parameters: Type.Object({
-      action: StringEnum(["ready", "request", "reply", "finish"] as const),
+      action: StringEnum([
+        "start",
+        "ready",
+        "request",
+        "reply",
+        "finish",
+      ] as const),
       message: Type.Optional(
         Type.String({
           description:
-            "request: what you have read and done; reply: your understanding and questions",
+            "start: optional focus for the new session; request: what you have read and done; reply: your understanding and questions",
         }),
       ),
       commands: Type.Optional(
@@ -169,9 +182,26 @@ export default function piHandoff(pi: ExtensionAPI): void {
     }),
     executionMode: "sequential",
     async execute(_id, { action, message, commands }, signal, _onUpdate, ctx) {
+      if (action === "start") {
+        if (pi.getFlag(ALLOW_FLAG) !== true)
+          throw new Error(
+            "The user has not allowed you to start a handoff. They can type /handoff, or launch Pi with --handoff-allow.",
+          );
+        if (!ctx.sessionManager.getSessionFile())
+          throw new Error("This session is not saved to disk.");
+        const previous = findLink(ctx);
+        if (previous && !previous.finished)
+          throw new Error("Finish the handoff you are receiving first.");
+        const focus = message?.trim() ?? "";
+        pending = { focus, ready: false, commands: [] };
+        return {
+          content: [{ type: "text", text: wrapUpPrompt(focus) }],
+          details: undefined,
+        };
+      }
+
       if (action === "ready") {
-        if (!pending)
-          throw new Error("No handoff is pending. Only the user starts one.");
+        if (!pending) throw new Error("No handoff has been started.");
         pending.ready = true;
         pending.commands = commands ?? [];
         return {
