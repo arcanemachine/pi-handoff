@@ -166,16 +166,26 @@ describe("finishing", () => {
     await pi.handoff({ action: "request", message: "Hello" });
   });
 
+  it("requires a read-back first", async () => {
+    const early = await pi.handoff({ action: "finish" });
+    await pi.handoff({ action: "reply", message: "Right?" });
+    const late = await pi.handoff({ action: "finish" });
+
+    expect([early.isError, late.isError]).toEqual([true, false]);
+  });
+
   it("closes the old session's process", async () => {
     // Sanity check: it is running.
     expect(pi.outgoingPids()).toHaveLength(1);
 
+    await pi.handoff({ action: "reply", message: "Right?" });
     await pi.handoff({ action: "finish" });
 
     await until(() => pi.outgoingPids().length === 0);
   });
 
   it("ends the exchange", async () => {
+    await pi.handoff({ action: "reply", message: "Right?" });
     await pi.handoff({ action: "finish" });
 
     const result = await pi.handoff({ action: "reply", message: "Hello?" });
@@ -184,6 +194,7 @@ describe("finishing", () => {
   });
 
   it("lets the new session hand off in turn", async () => {
+    await pi.handoff({ action: "reply", message: "Right?" });
     await pi.handoff({ action: "finish" });
     await pi.switchSession("second focus");
 

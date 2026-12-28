@@ -23,6 +23,8 @@ interface Link {
   model?: string;
   thinking: ReturnType<ExtensionAPI["getThinkingLevel"]>;
   focus: string;
+  /** The old session has answered the new one's read-back. */
+  confirmed: boolean;
   finished: boolean;
 }
 
@@ -82,6 +84,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
       model: model?.id,
       thinking,
       focus,
+      confirmed: false,
       finished: false,
     };
     const result = await ctx.newSession({
@@ -150,6 +153,10 @@ export default function piHandoff(pi: ExtensionAPI): void {
       if (!link || link.finished)
         throw new Error("There is no previous session to talk to.");
       if (action === "finish") {
+        if (!link.confirmed)
+          throw new Error(
+            "Send your understanding with action reply first, so the previous session can correct it.",
+          );
         outgoing?.stop();
         outgoing = undefined;
         pi.appendEntry(ENTRY_TYPE, { ...link, finished: true });
@@ -171,6 +178,8 @@ export default function piHandoff(pi: ExtensionAPI): void {
           : replyPrompt(message),
         signal,
       );
+      if (action === "reply" && !link.confirmed)
+        pi.appendEntry(ENTRY_TYPE, { ...link, confirmed: true });
       return {
         content: [{ type: "text", text: answer.text }],
         details: { usage: answer.usage },
