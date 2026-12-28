@@ -1,7 +1,6 @@
 {
   "name": "@arcanemachine/pi-handoff",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "Replace a Pi session with a fresh one that questions the old one, instead of compacting",
   "type": "module",
   "keywords": [
@@ -28,7 +27,8 @@
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
-    "@earendil-works/pi-tui": "*"
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.10.0",
@@ -42,5 +42,36 @@
   },
   "engines": {
     "node": ">=22.19.0"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-ai": {
+      "optional": true
+    },
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    },
+    "typebox": {
+      "optional": true
+    }
+  },
+  "files": [
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arcanemachine/pi-handoff.git"
+  },
+  "homepage": "https://github.com/arcanemachine/pi-handoff#readme",
+  "bugs": {
+    "url": "https://github.com/arcanemachine/pi-handoff/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

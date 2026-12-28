@@ -2,6 +2,14 @@
 
 A [Pi](https://pi.dev) extension that replaces a full session with a fresh one, as an alternative to compaction. The new session questions the old one before it carries on.
 
+## Installation
+
+```bash
+pi install git:github.com/arcanemachine/pi-handoff
+```
+
+Or load it from a local clone with `pi -e /path/to/pi-handoff/src/index.ts`.
+
 ## Usage
 
 ```text
