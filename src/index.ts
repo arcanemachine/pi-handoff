@@ -37,6 +37,10 @@ export default function piHandoff(pi: ExtensionAPI): void {
 
   // Same tools as before, blocked here: removing any would miss the prompt cache.
   if (isOutgoing) {
+    // It is here for its full context, so never swap that for a summary unless it no longer fits.
+    pi.on("session_before_compact", ({ reason }) =>
+      reason === "overflow" ? undefined : { cancel: true },
+    );
     pi.on("tool_call", (event) =>
       event.toolName === "read"
         ? undefined
@@ -97,9 +101,24 @@ export default function piHandoff(pi: ExtensionAPI): void {
       withSession: async (next) => {
         for (const command of commands) {
           next.ui.notify(`Running ${command}`, "info");
-          await next.sendUserMessage(command, { expandPromptTemplates: true });
+          // A failed command must not stop the handoff; an error thrown from here would close Pi.
+          try {
+            await next.sendUserMessage(command, {
+              expandPromptTemplates: true,
+              deliverAs: "followUp",
+            });
+          } catch (error) {
+            next.ui.notify(`${command} failed: ${error}`, "warning");
+          }
         }
-        await next.sendUserMessage(kickoffPrompt(focus, commands));
+        // A command may have started a run already.
+        try {
+          await next.sendUserMessage(kickoffPrompt(focus, commands), {
+            deliverAs: "followUp",
+          });
+        } catch (error) {
+          next.ui.notify(`The handoff could not start: ${error}`, "error");
+        }
       },
     });
     if (result.cancelled) ctx.ui.notify("Handoff cancelled.", "warning");
@@ -183,7 +202,10 @@ export default function piHandoff(pi: ExtensionAPI): void {
       outgoing ??= new OutgoingSession({
         ...link,
         cwd: ctx.cwd,
-        extraArgs: resourceArgs(process.argv.slice(2)),
+        extraArgs: [
+          ...launchArgs(process.argv.slice(2)),
+          ctx.isProjectTrusted() ? "--approve" : "--no-approve",
+        ],
       });
       const answer = await outgoing.ask(
         action === "request"
@@ -210,14 +232,25 @@ function findLink(ctx: ExtensionContext): Link | undefined {
   return entry?.type === "custom" ? (entry.data as Link) : undefined;
 }
 
-/** Flags that decide which extensions load, which the reopened session needs to have the same tools. */
-export function resourceArgs(argv: string[]): string[] {
+const FLAGS_WITH_VALUE = new Set(
+  "-e --extension --skill --prompt-template -t --tools -xt --exclude-tools --system-prompt --append-system-prompt".split(
+    " ",
+  ),
+);
+const FLAGS = new Set(
+  "-ne --no-extensions --no-mcp -ns --no-skills -np --no-prompt-templates -nt --no-tools -nbt --no-builtin-tools -nc --no-context-files".split(
+    " ",
+  ),
+);
+
+/** The launch flags that shape the prompt and tools, which must match for the reopened session to hit the cache. */
+export function launchArgs(argv: string[]): string[] {
   const kept: string[] = [];
   for (let i = 0; i < argv.length; i++) {
-    if (["-e", "--extension"].includes(argv[i]!) && argv[i + 1])
-      kept.push(argv[i]!, argv[++i]!);
-    else if (["-ne", "--no-extensions", "--no-mcp"].includes(argv[i]!))
-      kept.push(argv[i]!);
+    const flag = argv[i]!;
+    if (FLAGS.has(flag)) kept.push(flag);
+    else if (FLAGS_WITH_VALUE.has(flag) && i + 1 < argv.length)
+      kept.push(flag, argv[++i]!);
   }
   return kept;
 }

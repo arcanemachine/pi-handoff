@@ -82,6 +82,14 @@ describe("switching", () => {
     expect((await pi.state()).sessionName).toBe("successor");
   });
 
+  it("still briefs the new session when a command starts a run", async () => {
+    await pi.switchSession("", ["/test-run"]);
+
+    await until(async () =>
+      JSON.stringify(await pi.messages()).includes("You are taking over"),
+    );
+  });
+
   it("passes the user's focus to the new session", async () => {
     await pi.switchSession("the login bug");
 
@@ -135,6 +143,15 @@ describe("the exchange", () => {
     });
 
     expect(result.text).toContain("parentSession");
+  });
+
+  it("delivers a reply that starts with a slash command", async () => {
+    const result = await pi.handoff({
+      action: "reply",
+      message: "/test-name x",
+    });
+
+    expect(result.text).toContain(SECRET);
   });
 
   it("requires a message", async () => {

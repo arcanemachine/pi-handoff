@@ -19,6 +19,10 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
     handler: async (args) => pi.setSessionName(args),
   });
 
+  pi.registerCommand("test-run", {
+    handler: async () => pi.sendUserMessage("SLOW"),
+  });
+
   // The reopened session has nobody to answer this; it goes on only if the dialog is declined.
   if (process.env.PI_HANDOFF_OUTGOING)
     pi.on("before_agent_start", async (_event, ctx) => {
@@ -75,6 +79,13 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
           options?.signal?.addEventListener("abort", () =>
             fail("aborted", "aborted"),
           );
+          return;
+        }
+        if (last.role === "user" && text === "SLOW") {
+          setTimeout(() => {
+            stream.push({ type: "done", reason: "stop", message });
+            stream.end();
+          }, 1000);
           return;
         }
         if (last.role === "user" && text.includes("FAIL"))

@@ -39,6 +39,7 @@ interface Waiter {
 export class OutgoingSession {
   private child?: ChildProcess;
   private waiter?: Waiter;
+  private stopping?: Promise<void>;
   private stderr = "";
 
   constructor(private readonly options: OutgoingOptions) {}
@@ -46,6 +47,8 @@ export class OutgoingSession {
   async ask(message: string, signal?: AbortSignal): Promise<Answer> {
     if (this.waiter)
       throw new Error("The previous session is still answering.");
+    // Two processes must not write to one session file.
+    await this.stopping;
     signal?.throwIfAborted();
     const child = this.child ?? this.start();
     return new Promise<Answer>((resolve, reject) => {
@@ -69,6 +72,9 @@ export class OutgoingSession {
     const child = this.child;
     this.child = undefined;
     if (!child || child.exitCode !== null) return;
+    this.stopping = new Promise((resolve) =>
+      child.once("exit", () => resolve()),
+    );
     child.kill("SIGTERM");
     setTimeout(() => {
       if (child.exitCode === null) child.kill("SIGKILL");
@@ -152,6 +158,12 @@ export class OutgoingSession {
     if (!waiter) return;
     if (event.type === "response" && event.id === "ask" && !event.success) {
       this.settle(new Error(event.error ?? "The prompt was rejected."));
+    } else if (
+      event.type === "response" &&
+      event.id === "ask" &&
+      event.data?.disposition === "handled"
+    ) {
+      this.settle(new Error("An extension took the message; reword it."));
     } else if (
       event.type === "message_end" &&
       event.message?.role === "assistant"

@@ -9,7 +9,7 @@ Wrap up now:
 - Commit finished work where the project's rules allow it, and bring the plan and other working documents up to date.
 - Stop background work, or write down what is still running and who owns it.
 
-If something needs the user first, ask and wait. Once you are wrapped up, call the handoff tool with action "ready". If the new session needs slash commands to be set up as you are, pass them in commands: for example, if you are on the inter-agent bus, "/inter-agent connect <your name>", which is free once you are gone. Only restore what the user set up here; never grant new permissions. Do not write the handoff itself; your successor will ask for it.${focusLine(focus)}`;
+If something needs the user first, ask and wait. Once you are wrapped up, call the handoff tool with action "ready". The new session should have the same setup and permissions as this one, unless the user says otherwise. Pass any slash commands that takes in commands: for example, if you are on the inter-agent bus, "/inter-agent connect <your name>", which is free once you are gone. Do not write the handoff itself; your successor will ask for it.${focusLine(focus)}`;
 
 export const kickoffPrompt = (focus: string, commands: string[]) =>
   `You are taking over from the previous session in this window, which reached the end of its useful context. The user started this handoff, and its work is now yours. It is still available, read-only, through the handoff tool.
@@ -46,7 +46,9 @@ Correct anything I have misunderstood, then hand off. Where a file already cover
 Mark your own inferences as inferences. I will reply with my understanding for you to correct.${focusLine(focus)}`;
 
 export const replyPrompt = (message: string) =>
-  `${message}
+  `Here is my understanding, with any questions:
+
+${message}
 
 ---
 Correct anything wrong or missing above and answer the questions. If it is all right, say so plainly. Then add anything you have not told me yet, especially what the user raised late in the session or only in passing.`;
