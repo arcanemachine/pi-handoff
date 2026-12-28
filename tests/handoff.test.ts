@@ -111,6 +111,15 @@ describe("the exchange", () => {
     expect(existsSync(join(pi.cwd, "new.txt"))).toBe(false);
   });
 
+  it("tells an old session that replies through the tool that nothing was sent", async () => {
+    const result = await pi.handoff({
+      action: "reply",
+      message: 'CALL handoff {"action":"reply","message":"My answer"}',
+    });
+
+    expect(result.text).toContain("nothing was sent");
+  });
+
   it("lets the old session read files", async () => {
     const file = (await pi.state()).sessionFile;
 

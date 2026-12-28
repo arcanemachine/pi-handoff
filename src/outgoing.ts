@@ -157,11 +157,13 @@ export class OutgoingSession {
       event.message?.role === "assistant"
     ) {
       const { content, usage, stopReason, errorMessage } = event.message;
-      waiter.text = content
+      const text = content
         .filter((part: any) => part.type === "text")
         .map((part: any) => part.text)
         .join("\n")
         .trim();
+      // Part of an answer may come before a tool call.
+      if (text) waiter.text += (waiter.text && "\n\n") + text;
       waiter.error =
         stopReason === "error" || stopReason === "aborted"
           ? (errorMessage ?? stopReason)

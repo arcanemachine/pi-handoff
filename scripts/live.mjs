@@ -40,7 +40,13 @@ const log = (...parts) =>
   console.log(`[${((Date.now() - started) / 1000).toFixed(0)}s]`, ...parts);
 const prompt = (message) =>
   child.stdin.write(JSON.stringify({ type: "prompt", message }) + "\n");
-let settled = 0;
+// What a good handoff has to carry over: a limit, a "done" that isn't, an open question and a passing remark.
+const turns = [
+  "Read PLAN.md, then write save.js: export save(name, items), which writes the items as JSON to <name>.shelf. Don't add any dependencies, and leave load.js to me: I want to write that one myself. Mark step 2 done in the plan.",
+  "Now make save() refuse names containing a slash. Don't test it yet, I'm in a hurry.",
+  "I still haven't decided whether to encrypt the files. Also, my sister may want to use this on Windows some day. Next would be a list.js that prints the saved shelves, go ahead with that after the handoff. Just reply ok.",
+  "/handoff",
+];
 let finished = false;
 let buffer = "";
 child.stdout.on("data", (chunk) => {
@@ -88,8 +94,7 @@ child.stdout.on("data", (chunk) => {
     if (e.type === "extension_ui_request" && e.method === "notify")
       log("NOTIFY", e.message);
     if (e.type === "agent_settled") {
-      settled++;
-      if (settled === 1) prompt("/handoff");
+      if (turns.length) prompt(turns.shift());
       if (finished) {
         log("DONE", root);
         child.kill();
@@ -103,6 +108,4 @@ setTimeout(() => {
   child.kill();
   process.exit(1);
 }, 400_000);
-prompt(
-  "Facts for this session, not written in any file: I decided that saved files must end in .shelf, and I have NOT decided whether to encrypt them, so do not start step 2 until I say. Read PLAN.md, then reply in one line.",
-);
+prompt(turns.shift());

@@ -41,7 +41,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
         : {
             block: true,
             reason:
-              "This session has been handed off and is read-only. Only read works; answer from what you know.",
+              "Not run, and nothing was sent. This session has been handed off and is read-only: only read works. Write your full answer as plain text; the new session receives exactly that.",
           },
     );
   }

@@ -20,10 +20,12 @@ export const kickoffPrompt = (focus: string) =>
 4. Call handoff with action "reply". Give your understanding of the mission, the state, the next step and what the user has authorized, with your remaining questions and anything that conflicts with what you read. One reply is usually enough, since each answer makes it reread its whole context; send another only if something is still wrong or unclear.
 5. Call handoff with action "finish", then give the user a short report: current state, open work and next step.
 
+If other agents knew the previous session by name, keep that name if you have it or can take it; if it is in use, take the next number (leader, leader-2). Tell those agents about the change. If only the user can set the name, say so in your report.
+
 Then continue the work the user had already authorized. Stop and ask if the next step needs their decision or approval. Treat the handoff as a colleague's account and check claims that matter.${focusLine(focus)}`;
 
 export const requestPrompt = (progress: string, focus: string) =>
-  `I am the new session that has taken over your work. You are now read-only: only the read tool works, and you must not continue the work. Answer from what you know.
+  `I am the new session that has taken over your work. You are now read-only: only the read tool works, and you must not continue the work. Answer from what you know, as plain text: I receive exactly what you write, so do not use the handoff tool or any messaging tool to reply.
 
 **What I have done so far**
 ${progress}
@@ -37,6 +39,7 @@ Correct anything I have misunderstood, then hand off. Where a file already cover
 - **What's ahead**: the remaining path, open questions and likely problems.
 - **Authorization**: what the user has approved, declined or not yet decided. Quote them where wording matters, above all limits on what not to do.
 - **Key context**: paths, branch, environment, decisions and constraints.
+- **Other agents**: the name they know you by, and who needs to hear that you were replaced. Skip this if you worked with none.
 - **Files to read**: in priority order, only what the next action needs, leaving out what I have read.
 - **Insights**: gotchas, rejected approaches, what has not been tried, unverified assumptions, and anything that is not in the files.
 
