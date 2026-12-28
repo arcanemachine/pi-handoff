@@ -17,7 +17,7 @@ export const kickoffPrompt = (focus: string) =>
 1. Onboard as the project's instructions say.
 2. Call handoff with action "request". In the message, say what you have read and done so far.
 3. Read the files it names, in order, until you can state the current state and the next action.
-4. Call handoff with action "reply". Give your understanding of the mission, the state, the next step and what the user has authorized, with your remaining questions and anything that conflicts with what you read. Repeat until it confirms.
+4. Call handoff with action "reply". Give your understanding of the mission, the state, the next step and what the user has authorized, with your remaining questions and anything that conflicts with what you read. One reply is usually enough, since each answer makes it reread its whole context; send another only if something is still wrong or unclear.
 5. Call handoff with action "finish", then give the user a short report: current state, open work and next step.
 
 Then continue the work the user had already authorized. Stop and ask if the next step needs their decision or approval. Treat the handoff as a colleague's account and check claims that matter.${focusLine(focus)}`;
@@ -28,13 +28,14 @@ export const requestPrompt = (progress: string, focus: string) =>
 **What I have done so far**
 ${progress}
 
-Correct anything I have misunderstood, then hand off:
+Correct anything I have misunderstood, then hand off. Where a file already covers something, name the file instead of repeating it; spend the words on what no file says:
 
 - **Mission**: 2-4 plain sentences on what we are doing, what done looks like and why it matters.
 - **Work done**: what was completed and how it was verified.
 - **Current state**: work in progress and exactly where it stands, including anything uncommitted, unreviewed or still running.
+- **Not quite done**: anything written down as done, checked or reviewed that isn't fully, such as later changes nobody has looked at.
 - **What's ahead**: the remaining path, open questions and likely problems.
-- **Authorization**: what the user has approved, declined or not yet decided. Quote them where wording matters.
+- **Authorization**: what the user has approved, declined or not yet decided. Quote them where wording matters, above all limits on what not to do.
 - **Key context**: paths, branch, environment, decisions and constraints.
 - **Files to read**: in priority order, only what the next action needs, leaving out what I have read.
 - **Insights**: gotchas, rejected approaches, what has not been tried, unverified assumptions, and anything that is not in the files.
@@ -45,4 +46,4 @@ export const replyPrompt = (message: string) =>
   `${message}
 
 ---
-Correct anything wrong or missing above and answer the questions. If it is all right, say so plainly.`;
+Correct anything wrong or missing above and answer the questions. If it is all right, say so plainly. Then add anything you have not told me yet, especially what the user raised late in the session or only in passing.`;
