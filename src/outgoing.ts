@@ -1,0 +1,176 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
+
+/** Set in the reopened session's process, where the extension blocks every tool but read. */
+export const OUTGOING_ENV = "PI_HANDOFF_OUTGOING";
+
+const STDERR_LIMIT = 4000;
+
+export interface OutgoingOptions {
+  sessionFile: string;
+  cwd: string;
+  model?: string;
+  thinking?: string;
+  extraArgs?: string[];
+}
+
+export interface Usage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface Answer {
+  text: string;
+  usage: Usage;
+}
+
+interface Waiter {
+  resolve(answer: Answer): void;
+  reject(error: Error): void;
+  text: string;
+  error?: string;
+  usage: Usage;
+}
+
+/** The previous session, reopened from its file in a hidden Pi process. */
+export class OutgoingSession {
+  private child?: ChildProcess;
+  private waiter?: Waiter;
+  private stderr = "";
+
+  constructor(private readonly options: OutgoingOptions) {}
+
+  async ask(message: string, signal?: AbortSignal): Promise<Answer> {
+    if (this.waiter)
+      throw new Error("The previous session is still answering.");
+    signal?.throwIfAborted();
+    const child = this.child ?? this.start();
+    return new Promise<Answer>((resolve, reject) => {
+      const onAbort = () => {
+        this.settle(new Error("Cancelled."));
+        this.stop();
+      };
+      const done = () => signal?.removeEventListener("abort", onAbort);
+      this.waiter = {
+        resolve: (answer) => (done(), resolve(answer)),
+        reject: (error) => (done(), reject(error)),
+        text: "",
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.send(child, { id: "ask", type: "prompt", message });
+    });
+  }
+
+  stop(): void {
+    const child = this.child;
+    this.child = undefined;
+    if (!child || child.exitCode !== null) return;
+    child.kill("SIGTERM");
+    setTimeout(() => {
+      if (child.exitCode === null) child.kill("SIGKILL");
+    }, 3000).unref();
+  }
+
+  private start(): ChildProcess {
+    const { sessionFile, cwd, model, thinking, extraArgs = [] } = this.options;
+    const args = [
+      process.argv[1]!,
+      "--mode",
+      "rpc",
+      "--session",
+      sessionFile,
+      ...(model ? ["--model", model] : []),
+      ...(thinking ? ["--thinking", thinking] : []),
+      ...extraArgs,
+    ];
+    const child = spawn(process.execPath, args, {
+      cwd,
+      env: { ...process.env, [OUTGOING_ENV]: "1" },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.child = child;
+    this.stderr = "";
+
+    // Split on LF only: readline also splits on U+2028/2029, which JSON allows.
+    const decoder = new StringDecoder("utf8");
+    let buffer = "";
+    child.stdout!.on("data", (chunk: Buffer) => {
+      buffer += decoder.write(chunk);
+      const lines = buffer.split("\n");
+      buffer = lines.pop()!;
+      for (const line of lines) if (line) this.handle(child, line);
+    });
+    child.stderr!.on("data", (chunk: Buffer) => {
+      this.stderr = (this.stderr + chunk.toString()).slice(-STDERR_LIMIT);
+    });
+    child.stdin!.on("error", () => {});
+    const gone = (why: string) => {
+      if (this.child !== child) return;
+      this.child = undefined;
+      this.settle(new Error(`${why}\n${this.stderr}`.trim()));
+    };
+    child.on("error", (error) => gone(error.message));
+    child.on("exit", (code) => gone(`The previous session exited (${code}).`));
+    return child;
+  }
+
+  private send(child: ChildProcess, record: object): void {
+    child.stdin!.write(`${JSON.stringify(record)}\n`);
+  }
+
+  private handle(child: ChildProcess, line: string): void {
+    let event: any;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return;
+    }
+    // Nobody can see this session's dialogs, so decline them.
+    if (
+      event.type === "extension_ui_request" &&
+      ["select", "confirm", "input", "editor"].includes(event.method)
+    ) {
+      this.send(child, {
+        type: "extension_ui_response",
+        id: event.id,
+        cancelled: true,
+      });
+      return;
+    }
+    const waiter = this.waiter;
+    if (!waiter) return;
+    if (event.type === "response" && event.id === "ask" && !event.success) {
+      this.settle(new Error(event.error ?? "The prompt was rejected."));
+    } else if (
+      event.type === "message_end" &&
+      event.message?.role === "assistant"
+    ) {
+      const { content, usage, stopReason, errorMessage } = event.message;
+      waiter.text = content
+        .filter((part: any) => part.type === "text")
+        .map((part: any) => part.text)
+        .join("\n")
+        .trim();
+      waiter.error =
+        stopReason === "error" || stopReason === "aborted"
+          ? (errorMessage ?? stopReason)
+          : undefined;
+      for (const key of Object.keys(waiter.usage) as (keyof Usage)[])
+        waiter.usage[key] += usage?.[key] ?? 0;
+    } else if (event.type === "agent_settled") {
+      if (waiter.error) this.settle(new Error(waiter.error));
+      else if (!waiter.text) this.settle(new Error("It gave no answer."));
+      else this.settle({ text: waiter.text, usage: waiter.usage });
+    }
+  }
+
+  private settle(result: Answer | Error): void {
+    const waiter = this.waiter;
+    this.waiter = undefined;
+    if (result instanceof Error) waiter?.reject(result);
+    else waiter?.resolve(result);
+  }
+}
