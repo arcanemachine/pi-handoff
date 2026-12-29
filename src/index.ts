@@ -4,9 +4,18 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
+import { existsSync } from "node:fs";
 import { Type } from "typebox";
-import { OUTGOING_ENV, OutgoingSession } from "./outgoing.js";
 import {
+  copySession,
+  deleteCopy,
+  matchesOriginal,
+  OUTGOING_ENV,
+  OutgoingSession,
+  type SessionCopy,
+} from "./outgoing.js";
+import {
+  introduction,
   kickoffPrompt,
   replyPrompt,
   requestPrompt,
@@ -24,6 +33,7 @@ interface Link {
   model?: string;
   thinking: ReturnType<ExtensionAPI["getThinkingLevel"]>;
   focus: string;
+  copy?: SessionCopy;
   /** The old session has answered the new one's read-back. */
   confirmed: boolean;
   finished: boolean;
@@ -36,12 +46,15 @@ export default function piHandoff(pi: ExtensionAPI): void {
     | undefined;
   let outgoing: OutgoingSession | undefined;
 
+  // The old session is questioned for its full context, so never swap that for a summary unless it no longer fits.
+  pi.on("session_before_compact", ({ reason }) =>
+    (isOutgoing && reason !== "overflow") || (pending && reason === "threshold")
+      ? { cancel: true }
+      : undefined,
+  );
+
   // Same tools as before, blocked here: removing any would miss the prompt cache.
   if (isOutgoing) {
-    // It is here for its full context, so never swap that for a summary unless it no longer fits.
-    pi.on("session_before_compact", ({ reason }) =>
-      reason === "overflow" ? undefined : { cancel: true },
-    );
     pi.on("tool_call", (event) =>
       event.toolName === "read"
         ? undefined
@@ -67,7 +80,8 @@ export default function piHandoff(pi: ExtensionAPI): void {
         if (pending?.ready) await switchSession(ctx);
         return;
       }
-      if (!ctx.sessionManager.getSessionFile()) {
+      const sessionFile = ctx.sessionManager.getSessionFile();
+      if (!sessionFile || !existsSync(sessionFile)) {
         ctx.ui.notify("This session is not saved to disk.", "error");
         return;
       }
@@ -89,6 +103,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
     await ctx.waitForIdle();
     const { focus, commands } = pending!;
     pending = undefined;
+    const name = nextSessionName(ctx);
     const model = ctx.model;
     const thinking = pi.getThinkingLevel();
     const link: Link = {
@@ -104,6 +119,8 @@ export default function piHandoff(pi: ExtensionAPI): void {
       parentSession: link.sessionFile,
       setup: async (manager) => {
         manager.appendCustomEntry(ENTRY_TYPE, link);
+        // Before the commands run, so that one of them can still pick another name.
+        manager.appendSessionInfo(name);
       },
       withSession: async (next) => {
         for (const command of commands) {
@@ -211,7 +228,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
         };
       }
 
-      const link = findLink(ctx);
+      let link = findLink(ctx);
       if (!link || link.finished)
         throw new Error("There is no previous session to talk to.");
       if (action === "finish") {
@@ -219,8 +236,9 @@ export default function piHandoff(pi: ExtensionAPI): void {
           throw new Error(
             "Send your understanding with action reply first, so the previous session can correct it.",
           );
-        outgoing?.stop();
+        await outgoing?.stop();
         outgoing = undefined;
+        if (link.copy) deleteCopy(link.copy);
         pi.appendEntry(ENTRY_TYPE, { ...link, finished: true });
         return {
           content: [{ type: "text", text: "Handoff finished." }],
@@ -229,18 +247,30 @@ export default function piHandoff(pi: ExtensionAPI): void {
       }
 
       if (!message?.trim()) throw new Error(`${action} needs a message.`);
+      const isNewCopy =
+        !link.copy || !matchesOriginal(link.copy, link.sessionFile);
+      if (isNewCopy) {
+        await outgoing?.stop();
+        outgoing = undefined;
+        if (link.copy) deleteCopy(link.copy);
+        link = { ...link, copy: copySession(link.sessionFile) };
+        pi.appendEntry(ENTRY_TYPE, link);
+      }
       outgoing ??= new OutgoingSession({
         ...link,
+        sessionFile: link.copy!.file,
         cwd: ctx.cwd,
         extraArgs: [
           ...launchArgs(process.argv.slice(2)),
           ctx.isProjectTrusted() ? "--approve" : "--no-approve",
         ],
       });
-      const answer = await outgoing.ask(
+      const question =
         action === "request"
           ? requestPrompt(message, link.focus)
-          : replyPrompt(message),
+          : replyPrompt(message);
+      const answer = await outgoing.ask(
+        isNewCopy ? `${introduction}\n\n${question}` : question,
         signal,
       );
       if (action === "reply" && !link.confirmed)
@@ -251,6 +281,31 @@ export default function piHandoff(pi: ExtensionAPI): void {
       };
     },
   });
+}
+
+/** "Name" is followed by "Name (2)", then "Name (3)". An unnamed session goes by its first message, as in /resume. */
+function nextSessionName(ctx: ExtensionContext): string {
+  const name =
+    ctx.sessionManager.getSessionName() ?? firstUserMessage(ctx) ?? "Handoff";
+  const [, base, number] = name.match(/^(.*?)(?: \((\d+)\))?$/s)!;
+  return `${base} (${Number(number ?? 1) + 1})`;
+}
+
+function firstUserMessage(ctx: ExtensionContext): string | undefined {
+  for (const entry of ctx.sessionManager.getBranch()) {
+    if (entry.type !== "message" || entry.message.role !== "user") continue;
+    const { content } = entry.message;
+    const text =
+      typeof content === "string"
+        ? content
+        : content
+            .map((part) => (part.type === "text" ? part.text : ""))
+            .join(" ");
+    const line = text.replace(/\s+/g, " ").trim();
+    if (line)
+      return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
+  }
+  return undefined;
 }
 
 function findLink(ctx: ExtensionContext): Link | undefined {

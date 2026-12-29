@@ -1,10 +1,51 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 /** Set in the reopened session's process, where the extension blocks every tool but read. */
 export const OUTGOING_ENV = "PI_HANDOFF_OUTGOING";
 
 const STDERR_LIMIT = 4000;
+
+/** A private copy of the old session, so that questioning it never changes the original. */
+export interface SessionCopy {
+  file: string;
+  /** The original's size when it was copied. A different size means the user has worked in it since. */
+  originalSize: number;
+}
+
+/** Copied byte for byte: the session keeps its ID, which some providers key their prompt cache on. */
+export function copySession(sessionFile: string): SessionCopy {
+  const file = join(
+    mkdtempSync(join(tmpdir(), "pi-handoff-")),
+    "session.jsonl",
+  );
+  copyFileSync(sessionFile, file);
+  return { file, originalSize: statSync(file).size };
+}
+
+export function matchesOriginal(
+  copy: SessionCopy,
+  sessionFile: string,
+): boolean {
+  return (
+    existsSync(copy.file) &&
+    (!existsSync(sessionFile) ||
+      statSync(sessionFile).size === copy.originalSize)
+  );
+}
+
+export function deleteCopy(copy: SessionCopy): void {
+  rmSync(dirname(copy.file), { recursive: true, force: true });
+}
 
 export interface OutgoingOptions {
   sessionFile: string;
@@ -35,7 +76,7 @@ interface Waiter {
   usage: Usage;
 }
 
-/** The previous session, reopened from its file in a hidden Pi process. */
+/** The previous session, reopened from a copy of its file in a hidden Pi process. */
 export class OutgoingSession {
   private child?: ChildProcess;
   private waiter?: Waiter;
@@ -54,7 +95,7 @@ export class OutgoingSession {
     return new Promise<Answer>((resolve, reject) => {
       const onAbort = () => {
         this.settle(new Error("Cancelled."));
-        this.stop();
+        void this.stop();
       };
       const done = () => signal?.removeEventListener("abort", onAbort);
       this.waiter = {
@@ -68,10 +109,11 @@ export class OutgoingSession {
     });
   }
 
-  stop(): void {
+  /** Resolves once the process is gone. */
+  async stop(): Promise<void> {
     const child = this.child;
     this.child = undefined;
-    if (!child || child.exitCode !== null) return;
+    if (!child || child.exitCode !== null) return this.stopping;
     this.stopping = new Promise((resolve) =>
       child.once("exit", () => resolve()),
     );
@@ -79,6 +121,7 @@ export class OutgoingSession {
     setTimeout(() => {
       if (child.exitCode === null) child.kill("SIGKILL");
     }, 3000).unref();
+    return this.stopping;
   }
 
   private start(): ChildProcess {

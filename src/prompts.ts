@@ -23,10 +23,11 @@ If other agents knew the previous session by name, check that you have it, and t
 
 Then continue the work the user had already authorized. Stop and ask if the next step needs their decision or approval. Treat the handoff as a colleague's account and check claims that matter.${commands.length ? `\n\nAlready run for you: ${commands.join(", ")}` : ""}${focusLine(focus)}`;
 
-export const requestPrompt = (progress: string, focus: string) =>
-  `I am the new session that has taken over your work. You are now read-only: only the read tool works, and you must not continue the work. Answer from what you know, as plain text: I receive exactly what you write, so do not use the handoff tool or any messaging tool to reply.
+/** Opens the first message to a copy of the old session, whichever question that is. */
+export const introduction = `I am the new session that has taken over your work. You are now read-only: only the read tool works, and you must not continue the work. Answer from what you know, as plain text: I receive exactly what you write, so do not use the handoff tool or any messaging tool to reply.`;
 
-**What I have done so far**
+export const requestPrompt = (progress: string, focus: string) =>
+  `**What I have done so far**
 ${progress}
 
 Correct anything I have misunderstood, then hand off. Where a file already covers something, name the file instead of repeating it; spend the words on what no file says:

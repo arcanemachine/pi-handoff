@@ -90,6 +90,18 @@ describe("switching", () => {
     );
   });
 
+  it("names the new session after the old one", async () => {
+    // An unnamed session goes by its first message.
+    await pi.switchSession();
+    expect((await pi.state()).sessionName).toBe(`${SECRET} (2)`);
+
+    // The number goes up from there.
+    await pi.handoff({ action: "reply", message: "Right?" });
+    await pi.handoff({ action: "finish" });
+    await pi.switchSession();
+    expect((await pi.state()).sessionName).toBe(`${SECRET} (3)`);
+  });
+
   it("passes the user's focus to the new session", async () => {
     await pi.switchSession("the login bug");
 
@@ -132,6 +144,20 @@ describe("the exchange", () => {
     });
 
     expect(result.text).toContain("nothing was sent");
+  });
+
+  it("leaves the old session's file as it was", async () => {
+    const { parentSession } = JSON.parse(
+      readFileSync((await pi.state()).sessionFile, "utf8").split("\n")[0]!,
+    );
+    const before = readFileSync(parentSession, "utf8");
+
+    // A whole exchange, which the old session's process saves as it goes.
+    await pi.handoff({ action: "request", message: "Hello" });
+    await pi.handoff({ action: "reply", message: "Right?" });
+    await pi.handoff({ action: "finish" });
+
+    expect(readFileSync(parentSession, "utf8")).toBe(before);
   });
 
   it("lets the old session read files", async () => {
