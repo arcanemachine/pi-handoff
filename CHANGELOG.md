@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- Give the new session a standard shape for its touch-base report (what we did, where we're at, what's next, watch out, needs you), unless the project's instructions define their own.
+
 ## 0.5.0
 
 - After its report, the new session waits for your word (the kickoff) instead of carrying on by itself.

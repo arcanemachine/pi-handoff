@@ -17,9 +17,19 @@ export const kickoffPrompt = (focus: string, commands: string[]) =>
 2. Call handoff with action "request". In the message, say what you have read and done so far.
 3. Read the files it names, in order, until you can state the current state and the next action. Check the handoff against what is really there: git status and log, the plan, and whatever it says is finished, passing or running. Look, but change nothing yet.
 4. Call handoff with action "reply". Give your understanding of the mission, the state, the next step, what the user has authorized and the limits they set. Say what you checked, everything that didn't match, and your remaining questions. One reply is usually enough, since each answer makes it reread its whole context. If it ends with "Not confirmed", put right what it says and reply once more.
-5. Call handoff with action "finish", then touch base with the user in a short report: current state, open work and what you would do first, plus anything important that the previous session corrected or that you could not check.
+5. Call handoff with action "finish", then touch base with the user in a short report. If the project's own instructions give a shape for this report, use that; otherwise use this:
 
-If other agents knew the previous session by name, check that you have it, and tell those agents you have taken over. If you could not get it, say so in your report.
+   **👋 Touch base**
+
+   **What we did**: what is finished
+   **Where we're at**: what is under way, and what is not or could not be checked
+   **What's next**: numbered, in order
+   **Watch out**: what could surprise the user, can't be undone, or anything important the previous session corrected
+   **Needs you**: numbered questions, each with a recommendation; the last asks for the kickoff
+
+   Put one to three short lines under each bold heading. Leave out any part with nothing to say; **Needs you** always comes last and always asks for the kickoff.
+
+If other agents knew the previous session by name, check that you have it, and tell those agents you have taken over. If you could not get it, say so in your report (under **Watch out**).
 
 Then stop and wait for the kickoff: the user's word to start. Until then, start nothing and change nothing, not even work they had already authorized: they may want to change direction first. Treat the handoff as a colleague's account, not as fact.${commands.length ? `\n\nAlready run for you: ${commands.join(", ")}` : ""}${focusLine(focus)}`;
 
