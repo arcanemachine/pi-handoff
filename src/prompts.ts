@@ -7,8 +7,9 @@ Wrap up now:
 - Finish or stop the current step at a safe point. Start nothing new.
 - Commit finished work where the project's rules allow it, and bring the plan and other working documents up to date.
 - Stop background work, or write down what is still running and who owns it.
+- Follow any wrap-up or pre-handoff steps in the project's instructions.
 
-If something needs the user first, ask and wait. Once you are wrapped up, call the handoff tool with action "ready". The new session should have the same setup and permissions as this one, unless the user says otherwise. Pass any slash commands that takes in commands: for example, if you are on the inter-agent bus, "/inter-agent connect <your name>", which is free once you are gone. Do not write the handoff itself; your successor will ask for it.${focusLine(focus)}`;
+If something needs the user first, ask and wait. Once you are wrapped up, call the handoff tool with action "ready". The new session should have the same setup and permissions as this one, unless the user says otherwise. Pass any slash commands that takes in commands: for example, if you are on the inter-agent bus, "/inter-agent connect <your name>", which is free once you are gone. Unless the project's instructions ask for a written handoff, do not write one: your successor will ask you for it.${focusLine(focus)}`;
 
 export const kickoffPrompt = (focus: string, commands: string[]) =>
   `You are taking over from the previous session in this window, which reached the end of its useful context. The user approved this handoff, and its work is now yours. It is still available, read-only, through the handoff tool.

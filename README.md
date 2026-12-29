@@ -19,7 +19,7 @@ Or load it from a local clone with `pi -e /path/to/pi-handoff/src/index.ts`.
 /handoff next
 ```
 
-1. The current session wraps up: it finishes its step, commits and updates the plan.
+1. The current session wraps up: it finishes its step, commits, updates the plan and does any wrap-up steps of your project's own.
 2. Pi switches to a fresh session in the same window, on the same model and thinking level.
 3. The new session onboards and asks for a handoff. The old one answers from its full context, reopened in a hidden Pi process.
    It gets the same setup and permissions: the old session passes on slash commands to run first, such as `/inter-agent connect <name>`.

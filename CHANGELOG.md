@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Follow the project's own wrap-up steps before the switch, and write a handoff file only if the project's instructions ask for one.
+
 ## 0.6.0
 
 - Give the new session a standard shape for its touch-base report (what we did, where we're at, what's next, watch out, needs you), unless the project's instructions define their own.
