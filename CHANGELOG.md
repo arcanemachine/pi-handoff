@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Offer `(no focus)`, `back`, `next` and `cancel` when completing `/handoff`, and show its arguments in the description.
+
 ## 0.3.0
 
 - Add `/handoff back` and `/handoff next`, to go back to the previous session and return.
