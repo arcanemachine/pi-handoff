@@ -232,6 +232,17 @@ describe("finishing", () => {
     expect([early.isError, late.isError]).toEqual([true, false]);
   });
 
+  it("requires one more read-back when the old session doesn't confirm", async () => {
+    await pi.handoff({ action: "reply", message: "SAY Not confirmed: no" });
+    const early = await pi.handoff({ action: "finish" });
+
+    // It holds up the finish only once, even if it still disagrees.
+    await pi.handoff({ action: "reply", message: "SAY Not confirmed: no" });
+    const late = await pi.handoff({ action: "finish" });
+
+    expect([early.isError, late.isError]).toEqual([true, false]);
+  });
+
   it("closes the old session's process", async () => {
     // Sanity check: it is running.
     expect(pi.outgoingPids()).toHaveLength(1);

@@ -17,6 +17,7 @@ import {
 import {
   introduction,
   kickoffPrompt,
+  rejectsUnderstanding,
   replyPrompt,
   requestPrompt,
   wrapUpPrompt,
@@ -34,8 +35,10 @@ interface Link {
   thinking: ReturnType<ExtensionAPI["getThinkingLevel"]>;
   focus: string;
   copy?: SessionCopy;
-  /** The old session has answered the new one's read-back. */
+  /** The old session has confirmed the new one's read-back, or has answered a second one. */
   confirmed: boolean;
+  /** The old session has turned down a read-back. */
+  rejected?: boolean;
   finished: boolean;
 }
 
@@ -234,7 +237,9 @@ export default function piHandoff(pi: ExtensionAPI): void {
       if (action === "finish") {
         if (!link.confirmed)
           throw new Error(
-            "Send your understanding with action reply first, so the previous session can correct it.",
+            link.rejected
+              ? "The previous session did not confirm your understanding. Put right what it said, and send action reply once more."
+              : "Send your understanding with action reply first, so the previous session can correct it.",
           );
         await outgoing?.stop();
         outgoing = undefined;
@@ -273,8 +278,14 @@ export default function piHandoff(pi: ExtensionAPI): void {
         isNewCopy ? `${introduction}\n\n${question}` : question,
         signal,
       );
-      if (action === "reply" && !link.confirmed)
-        pi.appendEntry(ENTRY_TYPE, { ...link, confirmed: true });
+      if (action === "reply" && !link.confirmed) {
+        // It can hold up the finish only once, so that two sessions that disagree don't go on forever.
+        const rejected = !link.rejected && rejectsUnderstanding(answer.text);
+        pi.appendEntry(
+          ENTRY_TYPE,
+          rejected ? { ...link, rejected: true } : { ...link, confirmed: true },
+        );
+      }
       return {
         content: [{ type: "text", text: answer.text }],
         details: { usage: answer.usage },

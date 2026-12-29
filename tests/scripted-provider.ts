@@ -102,9 +102,11 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
           message.content.push({
             type: "text",
             text:
-              last.role === "toolResult"
-                ? `Tool said: ${text}`
-                : `First message: ${textOf(users[0])} (${users.length} in all)`,
+              last.role === "user" && text.match(/^SAY (.*)$/m)
+                ? text.match(/^SAY (.*)$/m)![1]!
+                : last.role === "toolResult"
+                  ? `Tool said: ${text}`
+                  : `First message: ${textOf(users[0])} (${users.length} in all)`,
           });
         }
         stream.push({

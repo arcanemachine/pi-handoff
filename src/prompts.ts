@@ -15,13 +15,13 @@ export const kickoffPrompt = (focus: string, commands: string[]) =>
 
 1. Onboard as the project's instructions say.
 2. Call handoff with action "request". In the message, say what you have read and done so far.
-3. Read the files it names, in order, until you can state the current state and the next action.
-4. Call handoff with action "reply". Give your understanding of the mission, the state, the next step and what the user has authorized, with your remaining questions and anything that conflicts with what you read. One reply is usually enough, since each answer makes it reread its whole context; send another only if something is still wrong or unclear.
-5. Call handoff with action "finish", then give the user a short report: current state, open work and next step.
+3. Read the files it names, in order, until you can state the current state and the next action. Check the handoff against what is really there: git status and log, the plan, and whatever it says is finished, passing or running. Look, but change nothing yet.
+4. Call handoff with action "reply". Give your understanding of the mission, the state, the next step, what the user has authorized and the limits they set. Say what you checked, everything that didn't match, and your remaining questions. One reply is usually enough, since each answer makes it reread its whole context. If it ends with "Not confirmed", put right what it says and reply once more.
+5. Call handoff with action "finish", then give the user a short report: current state, open work and next step, plus anything important that the previous session corrected or that you could not check.
 
 If other agents knew the previous session by name, check that you have it, and tell those agents you have taken over. If you could not get it, say so in your report.
 
-Then continue the work the user had already authorized. Stop and ask if the next step needs their decision or approval. Treat the handoff as a colleague's account and check claims that matter.${commands.length ? `\n\nAlready run for you: ${commands.join(", ")}` : ""}${focusLine(focus)}`;
+Then continue the work the user had already authorized. Stop and ask if the next step needs their decision or approval. Treat the handoff as a colleague's account, not as fact.${commands.length ? `\n\nAlready run for you: ${commands.join(", ")}` : ""}${focusLine(focus)}`;
 
 /** Opens the first message to a copy of the old session, whichever question that is. */
 export const introduction = `I am the new session that has taken over your work. You are now read-only: only the read tool works, and you must not continue the work. Answer from what you know, as plain text: I receive exactly what you write, so do not use the handoff tool or any messaging tool to reply.`;
@@ -51,4 +51,13 @@ export const replyPrompt = (message: string) =>
 ${message}
 
 ---
-Correct anything wrong or missing above and answer the questions. If it is all right, say so plainly. Then add anything you have not told me yet, especially what the user raised late in the session or only in passing.`;
+Correct anything wrong or missing above and answer the questions. Compare it with what the user said, above all the limits they set, and with what is unfinished or was never checked. Then add anything you have not told me yet, especially what the user raised late in the session or only in passing.
+
+End with one line of its own: "Confirmed", or "Not confirmed: <why>" if I would do the wrong thing by acting on my understanding, even with your corrections. Small corrections are still "Confirmed".`;
+
+/** Whether the old session's answer ends in "Not confirmed". An answer without a verdict counts as confirmed. */
+export function rejectsUnderstanding(answer: string): boolean {
+  // The last line that opens with a verdict, whatever markup surrounds it.
+  const verdict = [...answer.matchAll(/^\W*(not )?confirmed\b/gim)].at(-1);
+  return verdict?.[1] !== undefined;
+}
