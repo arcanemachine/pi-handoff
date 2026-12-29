@@ -101,7 +101,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
 
   pi.registerCommand("handoff", {
     description:
-      "Hand this session off to a fresh one in the same window, or go back to the previous one",
+      "[focus] | back | next | cancel: hand off to a fresh session, or move between sessions",
     getArgumentCompletions: suggestArguments,
     handler: async (args, ctx) => {
       if (isOutgoing) return;
@@ -466,9 +466,19 @@ export default function piHandoff(pi: ExtensionAPI): void {
   });
 }
 
-/** While suggestions are open, Enter picks one instead of running the command, so offer only what is still to be typed. */
+/**
+ * With no prefix, Enter closes the menu on the first item, so "(no focus)" keeps
+ * `/handoff ` + Enter from starting the wrong option. Once text is typed, offer
+ * only the remaining options: an exact option must run on Enter, and anything
+ * else is a focus.
+ */
 export function suggestArguments(prefix: string) {
-  return [
+  const options = [
+    {
+      value: "",
+      label: "(no focus)",
+      description: "Hand off without a focus, or type one",
+    },
     {
       value: "back",
       label: "back",
@@ -484,8 +494,10 @@ export function suggestArguments(prefix: string) {
       label: "cancel",
       description: "Stop a handoff before the switch",
     },
-  ].filter(
-    ({ value }) => prefix && value !== prefix && value.startsWith(prefix),
+  ];
+  if (!prefix) return options;
+  return options.filter(
+    ({ value }) => value && value !== prefix && value.startsWith(prefix),
   );
 }
 
