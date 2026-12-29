@@ -71,11 +71,19 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
         stream.push({ type: "error", reason, error: message });
         stream.end();
       };
-      const call =
-        last.role === "user" && text.match(/CALL (\w+) (\{.*\})(?:\n|$)/);
+      const calls =
+        last.role === "user"
+          ? [...text.matchAll(/^CALL (\w+) (\{.*\})$/gm)]
+          : [];
+      // Close to the context window, so Pi compacts the session.
+      if (last.role === "user" && text === "FULL")
+        message.usage.input = message.usage.totalTokens = 99_000;
+      const hangs =
+        text.includes("HANG") ||
+        (text.includes("You are taking over") && text.includes("STALL"));
       queueMicrotask(() => {
         stream.push({ type: "start", partial: message });
-        if (last.role === "user" && text.includes("HANG")) {
+        if (last.role === "user" && hangs) {
           options?.signal?.addEventListener("abort", () =>
             fail("aborted", "aborted"),
           );
@@ -90,14 +98,15 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
         }
         if (last.role === "user" && text.includes("FAIL"))
           return fail("error", "scripted failure");
-        if (call) {
+        if (calls.length > 0) {
           message.stopReason = "toolUse";
-          message.content.push({
-            type: "toolCall",
-            id: `call-${Date.now()}`,
-            name: call[1]!,
-            arguments: JSON.parse(call[2]!),
-          });
+          for (const [index, call] of calls.entries())
+            message.content.push({
+              type: "toolCall",
+              id: `call-${Date.now()}-${index}`,
+              name: call[1]!,
+              arguments: JSON.parse(call[2]!),
+            });
         } else {
           message.content.push({
             type: "text",

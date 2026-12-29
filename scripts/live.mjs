@@ -65,9 +65,7 @@ child.stdout.on("data", (chunk) => {
       );
       if (e.toolName === "handoff" || e.isError)
         console.log(e.result?.content?.[0]?.text);
-      if (e.toolName === "handoff" && e.args?.action === "finish")
-        finished = true;
-      if (e.result?.content?.[0]?.text === "Handoff finished.") finished = true;
+      if (e.result?.details?.summary === "Handoff finished") finished = true;
     }
     if (e.type === "message_end" && e.message.role !== "toolResult") {
       const content = e.message.content;

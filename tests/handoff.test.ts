@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { callHandoff, TestPi, until } from "./harness.js";
@@ -54,6 +54,44 @@ describe("wrapping up", () => {
     // The handoff is still on, and goes ahead once the agent is ready again.
     await pi.finishSwitch();
     expect((await pi.state()).sessionFile).not.toBe(before.sessionFile);
+  });
+
+  it("stays when the user interrupts before the switch", async () => {
+    await pi.prompt("/handoff");
+    const before = await pi.state();
+
+    // The agent says it is ready, and is still busy with something else.
+    const busy = pi.nextEvent(
+      (event) =>
+        event.type === "tool_execution_start" && event.toolName === "bash",
+    );
+    await pi.command({
+      type: "prompt",
+      message: `${callHandoff({ action: "ready" })}\nCALL bash {"command":"sleep 20"}`,
+    });
+    await busy;
+    const settled = pi.nextEvent((event) => event.type === "agent_settled");
+    await pi.command({ type: "abort" });
+    await settled;
+    // Whatever the interrupted run set off has happened once Pi has answered another prompt.
+    await pi.prompt("Hello");
+
+    expect((await pi.state()).sessionFile).toBe(before.sessionFile);
+  });
+
+  it("holds off automatic compaction", async () => {
+    const { sessionFile } = await pi.state();
+    const compactions = () =>
+      readFileSync(sessionFile, "utf8").match(/"type":"compaction"/g) ?? [];
+
+    await pi.prompt("/handoff");
+    await pi.prompt("FULL");
+    expect(compactions()).toHaveLength(0);
+
+    // Sanity check: without the handoff, the same message does compact.
+    await pi.command({ type: "prompt", message: "/handoff cancel" });
+    await pi.prompt("FULL");
+    await until(() => compactions().length > 0);
   });
 
   it("refuses to switch after the user cancels", async () => {
@@ -133,7 +171,18 @@ describe("switching", () => {
 });
 
 describe("the exchange", () => {
-  beforeEach(() => pi.switchSession());
+  let old: string;
+
+  beforeEach(async () => {
+    old = (await pi.state()).sessionFile;
+    await pi.switchSession();
+  });
+
+  /** The last message the old session was sent. */
+  const lastQuestion = () =>
+    readFileSync(pi.copies()[0]!, "utf8")
+      .split("\n")
+      .findLast((line) => line.includes('"role":"user"'));
 
   it("answers from the old session's context", async () => {
     const result = await pi.handoff({ action: "request", message: "Hello" });
@@ -227,6 +276,36 @@ describe("the exchange", () => {
     const result = await pi.handoff({ action: "reply", message: "Again" });
 
     expect(result.text).toContain(SECRET);
+    // It was never told who is asking, so the introduction comes with this message.
+    expect(lastQuestion()).toContain("I am the new session");
+  });
+
+  it("introduces itself to the old session once", async () => {
+    await pi.handoff({ action: "request", message: "Hello" });
+    const first = lastQuestion();
+    await pi.handoff({ action: "reply", message: "Right?" });
+
+    expect(first).toContain("I am the new session");
+    expect(lastQuestion()).not.toContain("I am the new session");
+  });
+
+  it("goes on when the copy of the old session is gone", async () => {
+    await pi.handoff({ action: "request", message: "Hello" });
+    rmSync(pi.copies()[0]!);
+
+    const result = await pi.handoff({ action: "reply", message: "Right?" });
+
+    expect(result.text).toContain(SECRET);
+    expect(lastQuestion()).toContain("I am the new session");
+  });
+
+  it("goes on when the user deletes the old session", async () => {
+    await pi.handoff({ action: "request", message: "Hello" });
+    rmSync(old);
+
+    const result = await pi.handoff({ action: "reply", message: "Right?" });
+
+    expect(result.text).toContain(SECRET);
   });
 
   it("works after a reload", async () => {
@@ -274,6 +353,8 @@ describe("finishing", () => {
     await pi.handoff({ action: "finish" });
 
     await until(() => pi.outgoingPids().length === 0);
+    // Its copy of the session is deleted too.
+    expect(pi.copies()).toHaveLength(0);
   });
 
   it("ends the exchange", async () => {
@@ -373,6 +454,55 @@ describe("going back", () => {
     expect((await pi.state()).sessionName).toBe("successor");
   });
 
+  it("asks before it stops a working agent", async () => {
+    const { sessionFile } = await pi.state();
+    await pi.command({ type: "prompt", message: "HANG" });
+
+    await Promise.all([pi.answerConfirm(false), go("back")]);
+    expect((await pi.state()).sessionFile).toBe(sessionFile);
+
+    await Promise.all([pi.answerConfirm(true), go("back")]);
+    expect((await pi.state()).sessionFile).toBe(old);
+  });
+
+  it("stays in a new session that isn't saved yet", async () => {
+    // The second handoff's new session gets no answer from the model.
+    await go("back");
+    await pi.prompt("/handoff STALL");
+    await pi.command({
+      type: "prompt",
+      message: callHandoff({ action: "ready" }),
+    });
+    await until(async () => (await pi.state()).sessionFile !== old);
+    const { sessionFile } = await pi.state();
+
+    await go("back");
+
+    expect((await pi.state()).sessionFile).toBe(sessionFile);
+  });
+
+  it("treats a fork of the old session as one that wasn't handed off", async () => {
+    await go("back");
+    await pi.command({ type: "clone" });
+
+    await pi.prompt("Hello from the fork");
+
+    expect(JSON.stringify(await pi.messages())).not.toContain(
+      "a newer session has carried on",
+    );
+  });
+
+  it("does not take a fork of the newer session for the next one", async () => {
+    const { sessionFile } = await pi.state();
+    await pi.command({ type: "clone" });
+    await pi.prompt("Hello from the fork");
+    await pi.command({ type: "switch_session", sessionPath: sessionFile });
+
+    await go("next");
+
+    expect((await pi.state()).sessionFile).toBe(sessionFile);
+  });
+
   it("goes to the latest of several handoffs, and not to a fork", async () => {
     await go("back");
     await pi.switchSession("", ["/test-name second"]);
@@ -415,6 +545,7 @@ describe("a late question", () => {
     expect(result).toMatchObject({ isError: false });
     expect(result.text).toContain(SECRET);
     expect(pi.outgoingPids()).toHaveLength(0);
+    expect(pi.copies()).toHaveLength(0);
   });
 });
 

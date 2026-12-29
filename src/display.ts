@@ -38,7 +38,7 @@ export const renderPrompt: MessageRenderer<PromptDetails> = (
 ) => {
   const title = theme.fg("accent", details?.title ?? "Handoff");
   const rest = expanded
-    ? `\n\n${theme.fg("muted", textOf(content))}`
+    ? `\n\n${theme.fg("muted", getText(content))}`
     : ` ${theme.fg("dim", `(${keyHint("app.tools.expand", "to expand")})`)}`;
   return new Text(title + rest, outputPad, 0);
 };
@@ -61,7 +61,7 @@ export function renderResult(
   { isError, keyHint }: Pick<ToolRenderContext, "isError" | "keyHint">,
 ): Text {
   if (isPartial) return new Text("", 0, 0);
-  const text = textOf(content);
+  const text = getText(content);
   if (isError) return new Text(theme.fg("error", text), 0, 0);
   const summary = theme.fg("muted", details?.summary ?? "Done");
   return new Text(
@@ -73,7 +73,7 @@ export function renderResult(
   );
 }
 
-function textOf(content: string | { type: string; text?: string }[]): string {
+function getText(content: string | { type: string; text?: string }[]): string {
   return typeof content === "string"
     ? content
     : content.map((part) => part.text ?? "").join("\n");

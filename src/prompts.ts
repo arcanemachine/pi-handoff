@@ -35,7 +35,7 @@ ${question}`;
 export const returnedPrompt = (sessionFile: string, sessionDir: string) =>
   `This session was handed off, and a newer session has carried on its work since. The user has now come back to this one. You can use all your tools again.
 
-Files, plans and running processes may have changed: check them before you rely on what you remember. Answer the user, and carry on with the work only if they ask you to. If you need to know what the newer session did, its log is in ${sessionDir}: the file whose first line has ${sessionFile} as parentSession.`;
+Files, plans and running processes may have changed: check them before you rely on what you remember. Answer the user, and carry on with the work only if they ask you to. If you need to know what the newer session did, its log is in ${sessionDir}: the newest file whose first line has ${sessionFile} as parentSession and that contains a pi-handoff entry.`;
 
 export const requestPrompt = (progress: string, focus: string) =>
   `**What I have done so far**

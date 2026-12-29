@@ -53,6 +53,8 @@ interface Link {
   /** Slash commands that give the new session the old one's setup. */
   commands?: string[];
   copy?: SessionCopy;
+  /** The copy has answered a message that opened with the introduction. */
+  introduced?: boolean;
   /** The old session has confirmed the new one's read-back, or has answered a second one. */
   confirmed: boolean;
   /** The old session has turned down a read-back. */
@@ -114,9 +116,21 @@ export default function piHandoff(pi: ExtensionAPI): void {
     // While suggestions are open, Enter picks one instead of running the command, so offer only what is still to be typed.
     getArgumentCompletions: (prefix) =>
       [
-        { value: "back", label: "back", description: "Previous session" },
-        { value: "next", label: "next", description: "Newer session" },
-        { value: "cancel", label: "cancel", description: "Before the switch" },
+        {
+          value: "back",
+          label: "back",
+          description: "Go to the previous session",
+        },
+        {
+          value: "next",
+          label: "next",
+          description: "Return to the newer session",
+        },
+        {
+          value: "cancel",
+          label: "cancel",
+          description: "Stop a handoff before the switch",
+        },
       ].filter(
         ({ value }) => prefix && value !== prefix && value.startsWith(prefix),
       ),
@@ -164,14 +178,14 @@ export default function piHandoff(pi: ExtensionAPI): void {
       );
     if (!existsSync(link.sessionFile))
       return ctx.ui.notify("The previous session has been deleted.", "error");
-    if (await canLeave(ctx)) await ctx.switchSession(link.sessionFile);
+    if (await confirmLeaving(ctx)) await ctx.switchSession(link.sessionFile);
   }
 
   async function goToNext(ctx: ExtensionCommandContext): Promise<void> {
     const next = await findNextSession(ctx);
     if (!next)
       return ctx.ui.notify("No newer session came from this one.", "warning");
-    if (!(await canLeave(ctx))) return;
+    if (!(await confirmLeaving(ctx))) return;
     await ctx.switchSession(next.file, {
       withSession: (replaced) =>
         runCommands(replaced, next.link.commands ?? []),
@@ -183,7 +197,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
     if (!pending?.ready) return;
     const { focus, commands } = pending;
     pending = undefined;
-    const previousName = sessionName(ctx);
+    const previousName = getSessionName(ctx);
     const model = ctx.model;
     const thinking = pi.getThinkingLevel();
     const link: Link = {
@@ -196,13 +210,16 @@ export default function piHandoff(pi: ExtensionAPI): void {
       confirmed: false,
       finished: false,
     };
-    pi.appendEntry(HANDED_OFF_TYPE, { handedOff: true });
+    pi.appendEntry(HANDED_OFF_TYPE, {
+      handedOff: true,
+      sessionId: ctx.sessionManager.getSessionId(),
+    });
     const result = await ctx.newSession({
       parentSession: link.sessionFile,
       setup: async (manager) => {
         manager.appendCustomEntry(ENTRY_TYPE, link);
         // Before the commands run, so that one of them can still pick another name.
-        manager.appendSessionInfo(nextSessionName(previousName));
+        manager.appendSessionInfo(buildNextSessionName(previousName));
       },
       withSession: async (next) => {
         await runCommands(next, commands);
@@ -420,13 +437,15 @@ export default function piHandoff(pi: ExtensionAPI): void {
       }
 
       if (!message?.trim()) throw new Error(`${action} needs a message.`);
-      const isNewCopy =
-        !link.copy || !matchesOriginal(link.copy, link.sessionFile);
-      if (isNewCopy) {
+      if (!link.copy || !matchesOriginal(link.copy, link.sessionFile)) {
         await outgoing?.stop();
         outgoing = undefined;
         if (link.copy) deleteCopy(link.copy);
-        link = { ...link, copy: copySession(link.sessionFile) };
+        link = {
+          ...link,
+          copy: copySession(link.sessionFile),
+          introduced: false,
+        };
         pi.appendEntry(ENTRY_TYPE, link);
       }
       outgoing ??= reopen(link, link.copy!, ctx);
@@ -435,18 +454,18 @@ export default function piHandoff(pi: ExtensionAPI): void {
           ? requestPrompt(message, link.focus)
           : replyPrompt(message);
       const answer = await outgoing.ask(
-        isNewCopy ? `${introduction}\n\n${question}` : question,
+        link.introduced ? question : `${introduction}\n\n${question}`,
         signal,
       );
+      link = { ...link, introduced: true };
       const rejects = action === "reply" && rejectsUnderstanding(answer.text);
       // It can hold up the finish only once, so that two sessions that disagree don't go on forever.
       if (action === "reply" && !link.confirmed)
-        pi.appendEntry(
-          ENTRY_TYPE,
+        link =
           rejects && !link.rejected
             ? { ...link, rejected: true }
-            : { ...link, confirmed: true },
-        );
+            : { ...link, confirmed: true };
+      pi.appendEntry(ENTRY_TYPE, link);
       return {
         content: [{ type: "text", text: answer.text }],
         details: {
@@ -482,7 +501,7 @@ function reopen(
 }
 
 /** Both sessions stay on disk, but leaving stops a running agent, and a session without an answer isn't saved yet. */
-async function canLeave(ctx: ExtensionCommandContext): Promise<boolean> {
+async function confirmLeaving(ctx: ExtensionCommandContext): Promise<boolean> {
   if (!existsSync(ctx.sessionManager.getSessionFile() ?? "")) {
     ctx.ui.notify(
       "Wait for the first answer, so this session is saved.",
@@ -536,6 +555,7 @@ async function findNextSession(
   return undefined;
 }
 
+/** A fork copies the mark, but was not handed off itself. */
 function wasHandedOff(ctx: ExtensionContext): boolean {
   const entry = ctx.sessionManager
     .getBranch()
@@ -543,25 +563,28 @@ function wasHandedOff(ctx: ExtensionContext): boolean {
       (entry) =>
         entry.type === "custom" && entry.customType === HANDED_OFF_TYPE,
     );
-  return (
-    entry?.type === "custom" && (entry.data as { handedOff: boolean }).handedOff
-  );
+  if (entry?.type !== "custom") return false;
+  const { handedOff, sessionId } = entry.data as {
+    handedOff: boolean;
+    sessionId?: string;
+  };
+  return handedOff && sessionId === ctx.sessionManager.getSessionId();
 }
 
 /** An unnamed session goes by its first message, as in /resume. */
-function sessionName(ctx: ExtensionContext): string {
+function getSessionName(ctx: ExtensionContext): string {
   return (
-    ctx.sessionManager.getSessionName() ?? firstUserMessage(ctx) ?? "Handoff"
+    ctx.sessionManager.getSessionName() ?? getFirstUserMessage(ctx) ?? "Handoff"
   );
 }
 
 /** "Name" is followed by "Name (2)", then "Name (3)". */
-function nextSessionName(name: string): string {
+function buildNextSessionName(name: string): string {
   const [, base, number] = name.match(/^(.*?)(?: \((\d+)\))?$/s)!;
   return `${base} (${Number(number ?? 1) + 1})`;
 }
 
-function firstUserMessage(ctx: ExtensionContext): string | undefined {
+function getFirstUserMessage(ctx: ExtensionContext): string | undefined {
   for (const entry of ctx.sessionManager.getBranch()) {
     if (entry.type !== "message" || entry.message.role !== "user") continue;
     const { content } = entry.message;

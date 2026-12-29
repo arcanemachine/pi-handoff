@@ -1,5 +1,12 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +36,12 @@ export class TestPi {
 
   constructor(flags: string[] = []) {
     mkdirSync(this.cwd);
+    // Lets a session as short as a test's be compacted.
+    mkdirSync(join(this.root, "agent"));
+    writeFileSync(
+      join(this.root, "agent", "settings.json"),
+      JSON.stringify({ compaction: { keepRecentTokens: 1 } }),
+    );
     const { PI_HANDOFF_OUTGOING: _, ...env } = process.env;
     this.child = spawn(
       process.execPath,
@@ -42,7 +55,11 @@ export class TestPi {
       ],
       {
         cwd: this.cwd,
-        env: { ...env, PI_CODING_AGENT_DIR: join(this.root, "agent") },
+        env: {
+          ...env,
+          PI_CODING_AGENT_DIR: join(this.root, "agent"),
+          TMPDIR: this.root,
+        },
         stdio: ["pipe", "pipe", "pipe"],
       },
     );
@@ -113,6 +130,29 @@ export class TestPi {
 
   async messages(): Promise<any[]> {
     return (await this.command({ type: "get_messages" })).messages;
+  }
+
+  /** The files of the old session's copies that are left. */
+  copies(): string[] {
+    return readdirSync(this.root)
+      .filter((name) => name.startsWith("pi-handoff-"))
+      .map((name) => join(this.root, name, "session.jsonl"));
+  }
+
+  /** Waits for the next event that matches, from now on. */
+  nextEvent(match: (event: any) => boolean): Promise<any> {
+    return this.waitFor(match, this.events.length);
+  }
+
+  /** Answers the next confirmation dialog. */
+  async answerConfirm(confirmed: boolean): Promise<void> {
+    const { id } = await this.nextEvent(
+      (event) =>
+        event.type === "extension_ui_request" && event.method === "confirm",
+    );
+    this.child.stdin!.write(
+      `${JSON.stringify({ type: "extension_ui_response", id, confirmed })}\n`,
+    );
   }
 
   /** The hidden Pi processes this one has started. */

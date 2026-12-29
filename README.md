@@ -30,7 +30,7 @@ Or load it from a local clone with `pi -e /path/to/pi-handoff/src/index.ts`.
 
 ### Going back
 
-`/handoff back` opens the previous session, and `/handoff next` returns to the newer one. This works at any time, also during a handoff, which then continues where it was.
+`/handoff back` opens the previous session, and `/handoff next` returns to the newer one. Both also work during a handoff, which then continues where it was. Wait for the new session's first answer before you go back. If the agent is working, Pi asks before it stops it. `next` runs the setup commands again.
 
 The old session is as you left it, since the new one only ever questions a copy. It can work again if you ask it to. Its agent is told that a newer session has taken over, so that the two don't both carry on by themselves.
 
