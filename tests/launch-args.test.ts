@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { launchArgs } from "../src/index.js";
+import { launchArgs } from "../src/outgoing.js";
 
 it("keeps the flags that shape the prompt and tools", () => {
   const argv = ["-e", "x.ts", "--tools", "read,bash", "-nc"];

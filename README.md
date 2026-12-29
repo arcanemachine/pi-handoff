@@ -28,6 +28,8 @@ Or load it from a local clone with `pi -e /path/to/pi-handoff/src/index.ts`.
 
 `cancel` works until the switch. If you say something just before it, such as "wait", the old session stays until its agent is ready again.
 
+While it answers, the old session is read-only: every tool except `read` is blocked. Its tools stay listed, because removing them would miss the prompt cache and reread the whole context at full price.
+
 ### Going back
 
 `/handoff back` opens the previous session, and `/handoff next` returns to the newer one. Both also work during a handoff, which then continues where it was. Wait for the new session's first answer before you go back. If the agent is working, Pi asks before it stops it. `next` runs the setup commands again.
@@ -43,8 +45,6 @@ pi --handoff-allow
 ```
 
 The agent can then start a handoff itself, with the same steps. It is off by default. Tell the agent when to do it, for example in your project's instructions. The flag also applies to the sessions that follow in the same window.
-
-While it answers, the old session is read-only: every tool except `read` is blocked. Its tools stay listed, because removing them would miss the prompt cache and reread the whole context at full price.
 
 ## Development
 

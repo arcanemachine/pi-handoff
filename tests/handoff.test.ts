@@ -137,6 +137,23 @@ describe("switching", () => {
     });
   });
 
+  it("stays when another extension refuses the switch", async () => {
+    const { sessionFile } = await pi.state();
+    await pi.prompt("/handoff");
+    await pi.command({ type: "prompt", message: "/test-refuse" });
+    const cancelled = pi.nextEvent(
+      (event) =>
+        event.method === "notify" && event.message === "Handoff cancelled.",
+    );
+
+    await pi.handoff({ action: "ready" });
+    await cancelled;
+
+    // It doesn't take itself for a session that was handed off.
+    expect((await pi.state()).sessionFile).toBe(sessionFile);
+    expect(pi.footer()).toBeUndefined();
+  });
+
   it("runs the commands the old session asks for", async () => {
     await pi.switchSession("", ["/test-name successor"]);
 
@@ -289,6 +306,16 @@ describe("the exchange", () => {
     expect(lastQuestion()).not.toContain("I am the new session");
   });
 
+  it("keeps the old session's full context when that is nearly full", async () => {
+    await pi.handoff({ action: "request", message: "Hello" });
+    await pi.handoff({ action: "reply", message: "FULL" });
+    await pi.handoff({ action: "reply", message: "Right?" });
+
+    expect(readFileSync(pi.copies()[0]!, "utf8")).not.toContain(
+      '"type":"compaction"',
+    );
+  });
+
   it("goes on when the copy of the old session is gone", async () => {
     await pi.handoff({ action: "request", message: "Hello" });
     rmSync(pi.copies()[0]!);
@@ -391,12 +418,15 @@ describe("going back", () => {
 
   it("goes to the previous session and returns", async () => {
     const { sessionFile } = await pi.state();
+    expect(pi.footer()).toBe("handoff: taking over");
 
     await go("back");
     expect((await pi.state()).sessionFile).toBe(old);
+    expect(pi.footer()).toBe("handed off · /handoff next");
 
     await go("next");
     expect((await pi.state()).sessionFile).toBe(sessionFile);
+    expect(pi.footer()).toBe("handoff: taking over");
   });
 
   it("picks up an unfinished handoff on return", async () => {
@@ -411,6 +441,7 @@ describe("going back", () => {
   });
 
   it("tells the old session once that a newer one took over", async () => {
+    const { sessionFile } = await pi.state();
     await go("back");
     await pi.prompt("Hello again");
     await pi.prompt("And again");
@@ -420,6 +451,7 @@ describe("going back", () => {
     );
     // The model repeats only the first message, so this is the notice itself.
     expect(notices).toHaveLength(1);
+    expect(JSON.stringify(notices)).toContain(sessionFile);
   });
 
   it("lets the old session work again", async () => {
@@ -504,9 +536,16 @@ describe("going back", () => {
   });
 
   it("goes to the latest of several handoffs, and not to a fork", async () => {
+    const first = await pi.state();
     await go("back");
     await pi.switchSession("", ["/test-name second"]);
     const { sessionFile } = await pi.state();
+    // The first one is the last to change.
+    await pi.command({
+      type: "switch_session",
+      sessionPath: first.sessionFile,
+    });
+    await pi.prompt("Hello again");
     await go("back");
     await pi.command({ type: "clone" });
     await pi.prompt("Hello from the fork");

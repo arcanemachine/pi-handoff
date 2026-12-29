@@ -3,6 +3,7 @@ import {
   copyFileSync,
   existsSync,
   mkdtempSync,
+  rmdirSync,
   rmSync,
   statSync,
 } from "node:fs";
@@ -44,7 +45,11 @@ export function matchesOriginal(
 }
 
 export function deleteCopy(copy: SessionCopy): void {
-  rmSync(dirname(copy.file), { recursive: true, force: true });
+  rmSync(copy.file, { force: true });
+  // Its directory goes only when that is empty, whatever the path in the session's log says.
+  try {
+    rmdirSync(dirname(copy.file));
+  } catch {}
 }
 
 export interface OutgoingOptions {
@@ -238,4 +243,27 @@ export class OutgoingSession {
     if (result instanceof Error) waiter?.reject(result);
     else waiter?.resolve(result);
   }
+}
+
+const FLAGS_WITH_VALUE = new Set(
+  "-e --extension --skill --prompt-template -t --tools -xt --exclude-tools --system-prompt --append-system-prompt".split(
+    " ",
+  ),
+);
+const FLAGS = new Set(
+  "-ne --no-extensions --no-mcp -ns --no-skills -np --no-prompt-templates -nt --no-tools -nbt --no-builtin-tools -nc --no-context-files".split(
+    " ",
+  ),
+);
+
+/** The launch flags that shape the prompt and tools, which must match for the reopened session to hit the cache. */
+export function launchArgs(argv: string[]): string[] {
+  const kept: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i]!;
+    if (FLAGS.has(flag)) kept.push(flag);
+    else if (FLAGS_WITH_VALUE.has(flag) && i + 1 < argv.length)
+      kept.push(flag, argv[++i]!);
+  }
+  return kept;
 }

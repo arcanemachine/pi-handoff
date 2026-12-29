@@ -2,7 +2,6 @@ import {
   type ExtensionAPI,
   type ExtensionCommandContext,
   type ExtensionContext,
-  SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { existsSync } from "node:fs";
@@ -11,6 +10,7 @@ import { renderCall, renderPrompt, renderResult } from "./display.js";
 import {
   copySession,
   deleteCopy,
+  launchArgs,
   matchesOriginal,
   OUTGOING_ENV,
   OutgoingSession,
@@ -27,11 +27,18 @@ import {
   returnedPrompt,
   wrapUpPrompt,
 } from "./prompts.js";
+import {
+  buildNextSessionName,
+  findLink,
+  findNextSession,
+  getSessionName,
+  HANDED_OFF_TYPE,
+  type Link,
+  LINK_TYPE,
+  wasHandedOff,
+} from "./sessions.js";
 
-const ENTRY_TYPE = "pi-handoff";
 const PROMPT_TYPE = "pi-handoff-prompt";
-/** Marks the old session, so that it knows when the user comes back to it. */
-const HANDED_OFF_TYPE = "pi-handoff-handed-off";
 const SWITCH_ARG = "--switch";
 const ALLOW_FLAG = "handoff-allow";
 
@@ -42,25 +49,6 @@ type ReplacedSessionContext = Parameters<
     >["withSession"]
   >
 >[0];
-
-/** Kept in the new session, so the exchange survives a reload. */
-interface Link {
-  sessionFile: string;
-  provider?: string;
-  model?: string;
-  thinking: ReturnType<ExtensionAPI["getThinkingLevel"]>;
-  focus: string;
-  /** Slash commands that give the new session the old one's setup. */
-  commands?: string[];
-  copy?: SessionCopy;
-  /** The copy has answered a message that opened with the introduction. */
-  introduced?: boolean;
-  /** The old session has confirmed the new one's read-back, or has answered a second one. */
-  confirmed: boolean;
-  /** The old session has turned down a read-back. */
-  rejected?: boolean;
-  finished: boolean;
-}
 
 export default function piHandoff(pi: ExtensionAPI): void {
   const isOutgoing = process.env[OUTGOING_ENV] === "1";
@@ -113,27 +101,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
   pi.registerCommand("handoff", {
     description:
       "Hand this session off to a fresh one in the same window, or go back to the previous one",
-    // While suggestions are open, Enter picks one instead of running the command, so offer only what is still to be typed.
-    getArgumentCompletions: (prefix) =>
-      [
-        {
-          value: "back",
-          label: "back",
-          description: "Go to the previous session",
-        },
-        {
-          value: "next",
-          label: "next",
-          description: "Return to the newer session",
-        },
-        {
-          value: "cancel",
-          label: "cancel",
-          description: "Stop a handoff before the switch",
-        },
-      ].filter(
-        ({ value }) => prefix && value !== prefix && value.startsWith(prefix),
-      ),
+    getArgumentCompletions: suggestArguments,
     handler: async (args, ctx) => {
       if (isOutgoing) return;
       if (args.trim() === SWITCH_ARG) {
@@ -217,7 +185,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
     const result = await ctx.newSession({
       parentSession: link.sessionFile,
       setup: async (manager) => {
-        manager.appendCustomEntry(ENTRY_TYPE, link);
+        manager.appendCustomEntry(LINK_TYPE, link);
         // Before the commands run, so that one of them can still pick another name.
         manager.appendSessionInfo(buildNextSessionName(previousName));
       },
@@ -286,16 +254,16 @@ export default function piHandoff(pi: ExtensionAPI): void {
 
   // Once per visit: the newer session may have moved on between two of them.
   let toldOfReturn = false;
-  pi.on("before_agent_start", (_event, ctx) => {
+  pi.on("before_agent_start", async (_event, ctx) => {
     if (isOutgoing || toldOfReturn || !wasHandedOff(ctx)) return;
     toldOfReturn = true;
+    const next = await findNextSession(ctx);
+    // It is gone when it was deleted, or closed before it was saved. Then this session is the current one.
+    if (!next) return;
     return {
       message: {
         customType: PROMPT_TYPE,
-        content: returnedPrompt(
-          ctx.sessionManager.getSessionFile()!,
-          ctx.sessionManager.getSessionDir(),
-        ),
+        content: returnedPrompt(next.file),
         display: true,
         details: { title: "Back in a session that was handed off" },
       },
@@ -304,7 +272,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
 
   pi.on("session_shutdown", () => outgoing?.stop());
 
-  async function askLate(
+  async function askLateQuestion(
     link: Link,
     question: string | undefined,
     ctx: ExtensionContext,
@@ -396,7 +364,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
           throw new Error(
             "The handoff is still going on: use request or reply.",
           );
-        const answer = await askLate(link, message, ctx, signal);
+        const answer = await askLateQuestion(link, message, ctx, signal);
         return {
           content: [{ type: "text", text: answer.text }],
           details: {
@@ -419,7 +387,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
         await outgoing?.stop();
         outgoing = undefined;
         if (link.copy) deleteCopy(link.copy);
-        pi.appendEntry(ENTRY_TYPE, {
+        pi.appendEntry(LINK_TYPE, {
           ...link,
           copy: undefined,
           finished: true,
@@ -446,7 +414,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
           copy: copySession(link.sessionFile),
           introduced: false,
         };
-        pi.appendEntry(ENTRY_TYPE, link);
+        pi.appendEntry(LINK_TYPE, link);
       }
       outgoing ??= reopen(link, link.copy!, ctx);
       const question =
@@ -465,7 +433,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
           rejects && !link.rejected
             ? { ...link, rejected: true }
             : { ...link, confirmed: true };
-      pi.appendEntry(ENTRY_TYPE, link);
+      pi.appendEntry(LINK_TYPE, link);
       return {
         content: [{ type: "text", text: answer.text }],
         details: {
@@ -482,6 +450,29 @@ export default function piHandoff(pi: ExtensionAPI): void {
     renderCall,
     renderResult,
   });
+}
+
+/** While suggestions are open, Enter picks one instead of running the command, so offer only what is still to be typed. */
+export function suggestArguments(prefix: string) {
+  return [
+    {
+      value: "back",
+      label: "back",
+      description: "Go to the previous session",
+    },
+    {
+      value: "next",
+      label: "next",
+      description: "Return to the newer session",
+    },
+    {
+      value: "cancel",
+      label: "cancel",
+      description: "Stop a handoff before the switch",
+    },
+  ].filter(
+    ({ value }) => prefix && value !== prefix && value.startsWith(prefix),
+  );
 }
 
 function reopen(
@@ -534,103 +525,4 @@ async function runCommands(
       session.ui.notify(`${command} failed: ${error}`, "warning");
     }
   }
-}
-
-/** The latest session this one was handed off to. Forks of this session have the same parent, but no link to it. */
-async function findNextSession(
-  ctx: ExtensionContext,
-): Promise<{ file: string; link: Link } | undefined> {
-  const file = ctx.sessionManager.getSessionFile();
-  const sessions = await SessionManager.list(
-    ctx.cwd,
-    ctx.sessionManager.getSessionDir(),
-  );
-  const children = sessions
-    .filter(({ parentSessionPath }) => file && parentSessionPath === file)
-    .sort((a, b) => b.created.getTime() - a.created.getTime());
-  for (const { path } of children) {
-    const link = findLink(SessionManager.open(path));
-    if (link && link.sessionFile === file) return { file: path, link };
-  }
-  return undefined;
-}
-
-/** A fork copies the mark, but was not handed off itself. */
-function wasHandedOff(ctx: ExtensionContext): boolean {
-  const entry = ctx.sessionManager
-    .getBranch()
-    .findLast(
-      (entry) =>
-        entry.type === "custom" && entry.customType === HANDED_OFF_TYPE,
-    );
-  if (entry?.type !== "custom") return false;
-  const { handedOff, sessionId } = entry.data as {
-    handedOff: boolean;
-    sessionId?: string;
-  };
-  return handedOff && sessionId === ctx.sessionManager.getSessionId();
-}
-
-/** An unnamed session goes by its first message, as in /resume. */
-function getSessionName(ctx: ExtensionContext): string {
-  return (
-    ctx.sessionManager.getSessionName() ?? getFirstUserMessage(ctx) ?? "Handoff"
-  );
-}
-
-/** "Name" is followed by "Name (2)", then "Name (3)". */
-function buildNextSessionName(name: string): string {
-  const [, base, number] = name.match(/^(.*?)(?: \((\d+)\))?$/s)!;
-  return `${base} (${Number(number ?? 1) + 1})`;
-}
-
-function getFirstUserMessage(ctx: ExtensionContext): string | undefined {
-  for (const entry of ctx.sessionManager.getBranch()) {
-    if (entry.type !== "message" || entry.message.role !== "user") continue;
-    const { content } = entry.message;
-    const text =
-      typeof content === "string"
-        ? content
-        : content
-            .map((part) => (part.type === "text" ? part.text : ""))
-            .join(" ");
-    const line = text.replace(/\s+/g, " ").trim();
-    if (line)
-      return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
-  }
-  return undefined;
-}
-
-function findLink(
-  sessionManager: ExtensionContext["sessionManager"],
-): Link | undefined {
-  const entry = sessionManager
-    .getBranch()
-    .findLast(
-      (entry) => entry.type === "custom" && entry.customType === ENTRY_TYPE,
-    );
-  return entry?.type === "custom" ? (entry.data as Link) : undefined;
-}
-
-const FLAGS_WITH_VALUE = new Set(
-  "-e --extension --skill --prompt-template -t --tools -xt --exclude-tools --system-prompt --append-system-prompt".split(
-    " ",
-  ),
-);
-const FLAGS = new Set(
-  "-ne --no-extensions --no-mcp -ns --no-skills -np --no-prompt-templates -nt --no-tools -nbt --no-builtin-tools -nc --no-context-files".split(
-    " ",
-  ),
-);
-
-/** The launch flags that shape the prompt and tools, which must match for the reopened session to hit the cache. */
-export function launchArgs(argv: string[]): string[] {
-  const kept: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const flag = argv[i]!;
-    if (FLAGS.has(flag)) kept.push(flag);
-    else if (FLAGS_WITH_VALUE.has(flag) && i + 1 < argv.length)
-      kept.push(flag, argv[++i]!);
-  }
-  return kept;
 }

@@ -139,6 +139,16 @@ export class TestPi {
       .map((name) => join(this.root, name, "session.jsonl"));
   }
 
+  /** The extension's text in the footer, if it shows any. */
+  footer(): string | undefined {
+    return this.events.findLast(
+      (event) =>
+        event.type === "extension_ui_request" &&
+        event.method === "setStatus" &&
+        event.statusKey === "handoff",
+    )?.statusText;
+  }
+
   /** Waits for the next event that matches, from now on. */
   nextEvent(match: (event: any) => boolean): Promise<any> {
     return this.waitFor(match, this.events.length);

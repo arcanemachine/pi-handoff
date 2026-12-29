@@ -7,7 +7,10 @@ import {
 /**
  * A fake model that does what the last message says:
  * - "CALL <tool> <json>" calls that tool, then repeats the tool's result.
- * - "HANG" never answers, and "FAIL" fails.
+ * - "SAY <text>" is answered with that text.
+ * - "HANG" never answers, "SLOW" answers after a second, and "FAIL" fails.
+ * - "FULL" reports a context so full that Pi compacts it.
+ * - "STALL" as a handoff's focus never answers in the new session only.
  * - Anything else is answered with the conversation's first message and the number of user messages.
  */
 export default function scriptedProvider(pi: ExtensionAPI): void {
@@ -18,6 +21,17 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
   pi.registerCommand("test-name", {
     handler: async (args) => pi.setSessionName(args),
   });
+
+  // Refuses the next switch, as another extension may.
+  let refuses = false;
+  pi.registerCommand("test-refuse", {
+    handler: async () => {
+      refuses = true;
+    },
+  });
+  pi.on("session_before_switch", () =>
+    refuses ? { cancel: true } : undefined,
+  );
 
   pi.registerCommand("test-run", {
     handler: async () => pi.sendUserMessage("SLOW"),
@@ -76,7 +90,7 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
           ? [...text.matchAll(/^CALL (\w+) (\{.*\})$/gm)]
           : [];
       // Close to the context window, so Pi compacts the session.
-      if (last.role === "user" && text === "FULL")
+      if (last.role === "user" && /^FULL$/m.test(text))
         message.usage.input = message.usage.totalTokens = 99_000;
       const hangs =
         text.includes("HANG") ||
