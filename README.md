@@ -15,16 +15,26 @@ Or load it from a local clone with `pi -e /path/to/pi-handoff/src/index.ts`.
 ```text
 /handoff [focus]
 /handoff cancel
+/handoff back
+/handoff next
 ```
 
 1. The current session wraps up: it finishes its step, commits and updates the plan.
 2. Pi switches to a fresh session in the same window, on the same model and thinking level.
 3. The new session onboards and asks for a handoff. The old one answers from its full context, reopened in a hidden Pi process.
    It gets the same setup and permissions: the old session passes on slash commands to run first, such as `/inter-agent connect <name>`.
-4. The new session sends back its understanding, and the old one corrects it.
+4. The new session checks the handoff against the files, then sends back its understanding. The old one corrects it, and confirms it or not. If not, the new session has to send one more.
 5. The hidden process closes, and the new session reports and continues the work you had already authorized.
 
-`cancel` works until the switch. The old session stays on disk and can be reopened with `/resume` once the handoff has finished.
+`cancel` works until the switch. If you say something just before it, such as "wait", the old session stays until its agent is ready again.
+
+### Going back
+
+`/handoff back` opens the previous session, and `/handoff next` returns to the newer one. This works at any time, also during a handoff, which then continues where it was.
+
+The old session is as you left it, since the new one only ever questions a copy. It can work again if you ask it to. Its agent is told that a newer session has taken over, so that the two don't both carry on by themselves.
+
+The new session can also ask the old one a question after the handoff. That is a last resort, because the old session rereads its whole context: the agent is told to look in the files and the old session's log first.
 
 ### Letting the agent start it
 
@@ -34,7 +44,7 @@ pi --handoff-allow
 
 The agent can then start a handoff itself, with the same steps. It is off by default. Tell the agent when to do it, for example in your project's instructions. The flag also applies to the sessions that follow in the same window.
 
-The old session is read-only: every tool except `read` is blocked. Its tools stay listed, because removing them would miss the prompt cache and reread the whole context at full price.
+While it answers, the old session is read-only: every tool except `read` is blocked. Its tools stay listed, because removing them would miss the prompt cache and reread the whole context at full price.
 
 ## Development
 

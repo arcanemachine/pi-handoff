@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- Add `/handoff back` and `/handoff next`, to go back to the previous session and return.
+- The old session's file no longer changes after the switch: the new session questions a copy.
+- The new session checks the handoff against the files before its read-back, and the old session can turn the read-back down once.
+- Show the handoff's prompts and steps as single lines, and its state in the footer.
+- Name the new session after the old one.
+- Stay in the old session when the user says something, or interrupts, before the switch.
+- Hold off automatic compaction while the old session wraps up.
+- The new session can ask the old one a question after the handoff, as a last resort.
+
 ## 0.2.0
 
 - Add the `--handoff-allow` launch flag, which lets the agent start a handoff itself.
