@@ -53,7 +53,8 @@ type ReplacedSessionContext = Parameters<
 export default function piHandoff(pi: ExtensionAPI): void {
   const isOutgoing = process.env[OUTGOING_ENV] === "1";
   let pending:
-    { focus: string; ready: boolean; commands: string[] } | undefined;
+    | { focus: string; ready: boolean; commands: string[] }
+    | undefined;
   let outgoing: OutgoingSession | undefined;
 
   // The old session is questioned for its full context, so never swap that for a summary unless it no longer fits.
