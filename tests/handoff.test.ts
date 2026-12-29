@@ -211,13 +211,13 @@ describe("switching", () => {
   it("names the new session after the old one", async () => {
     // An unnamed session goes by its first message.
     await pi.switchSession();
-    expect((await pi.state()).sessionName).toBe(`${SECRET} (2)`);
+    expect((await pi.state()).sessionName).toBe(`${SECRET}-2`);
 
     // The number goes up from there.
     await pi.handoff({ action: "reply", message: "Right?" });
     await pi.handoff({ action: "finish" });
     await pi.switchSession();
-    expect((await pi.state()).sessionName).toBe(`${SECRET} (3)`);
+    expect((await pi.state()).sessionName).toBe(`${SECRET}-3`);
   });
 
   it("passes the user's focus to the new session", async () => {

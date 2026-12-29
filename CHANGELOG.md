@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Number the names of new sessions as `name-2`, `name-3`, instead of `name (2)`.
+
 ## 0.4.0
 
 - Offer `(no focus)`, `back`, `next` and `cancel` when completing `/handoff`, and show its arguments in the description.

@@ -70,10 +70,10 @@ export function getSessionName(ctx: ExtensionContext): string {
   );
 }
 
-/** "Name" is followed by "Name (2)", then "Name (3)". */
+/** "name" is followed by "name-2", then "name-3". A longer number, such as a year, is part of the name. */
 export function buildNextSessionName(name: string): string {
-  const [, base, number] = name.match(/^(.*?)(?: \((\d+)\))?$/s)!;
-  return `${base} (${Number(number ?? 1) + 1})`;
+  const [, base, number] = name.match(/^(.*?)(?:-([2-9]|[1-9]\d))?$/s)!;
+  return `${base}-${Number(number ?? 1) + 1}`;
 }
 
 function getFirstUserMessage(ctx: ExtensionContext): string | undefined {
