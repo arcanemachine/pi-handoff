@@ -26,6 +26,17 @@ Then continue the work the user had already authorized. Stop and ask if the next
 /** Opens the first message to a copy of the old session, whichever question that is. */
 export const introduction = `I am the new session that has taken over your work. You are now read-only: only the read tool works, and you must not continue the work. Answer from what you know, as plain text: I receive exactly what you write, so do not use the handoff tool or any messaging tool to reply.`;
 
+export const lateQuestionPrompt = (question: string) =>
+  `The handoff is finished, and I have one more question:
+
+${question}`;
+
+/** For the old session, when the user comes back to it and says something. */
+export const returnedPrompt = (sessionFile: string, sessionDir: string) =>
+  `This session was handed off, and a newer session has carried on its work since. The user has now come back to this one. You can use all your tools again.
+
+Files, plans and running processes may have changed: check them before you rely on what you remember. Answer the user, and carry on with the work only if they ask you to. If you need to know what the newer session did, its log is in ${sessionDir}: the file whose first line has ${sessionFile} as parentSession.`;
+
 export const requestPrompt = (progress: string, focus: string) =>
   `**What I have done so far**
 ${progress}

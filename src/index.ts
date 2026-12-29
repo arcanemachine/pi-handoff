@@ -1,7 +1,8 @@
-import type {
-  ExtensionAPI,
-  ExtensionCommandContext,
-  ExtensionContext,
+import {
+  type ExtensionAPI,
+  type ExtensionCommandContext,
+  type ExtensionContext,
+  SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { existsSync } from "node:fs";
@@ -13,21 +14,34 @@ import {
   matchesOriginal,
   OUTGOING_ENV,
   OutgoingSession,
+  type Answer,
   type SessionCopy,
 } from "./outgoing.js";
 import {
   introduction,
   kickoffPrompt,
+  lateQuestionPrompt,
   rejectsUnderstanding,
   replyPrompt,
   requestPrompt,
+  returnedPrompt,
   wrapUpPrompt,
 } from "./prompts.js";
 
 const ENTRY_TYPE = "pi-handoff";
 const PROMPT_TYPE = "pi-handoff-prompt";
+/** Marks the old session, so that it knows when the user comes back to it. */
+const HANDED_OFF_TYPE = "pi-handoff-handed-off";
 const SWITCH_ARG = "--switch";
 const ALLOW_FLAG = "handoff-allow";
+
+type ReplacedSessionContext = Parameters<
+  NonNullable<
+    NonNullable<
+      Parameters<ExtensionCommandContext["switchSession"]>[1]
+    >["withSession"]
+  >
+>[0];
 
 /** Kept in the new session, so the exchange survives a reload. */
 interface Link {
@@ -36,6 +50,8 @@ interface Link {
   model?: string;
   thinking: ReturnType<ExtensionAPI["getThinkingLevel"]>;
   focus: string;
+  /** Slash commands that give the new session the old one's setup. */
+  commands?: string[];
   copy?: SessionCopy;
   /** The old session has confirmed the new one's read-back, or has answered a second one. */
   confirmed: boolean;
@@ -73,14 +89,16 @@ export default function piHandoff(pi: ExtensionAPI): void {
   pi.registerMessageRenderer(PROMPT_TYPE, renderPrompt);
 
   function showStatus(ctx: ExtensionContext): void {
-    const link = findLink(ctx);
+    const link = findLink(ctx.sessionManager);
     ctx.ui.setStatus(
       "handoff",
       pending
         ? "handoff: wrapping up · /handoff cancel"
         : link && !link.finished
           ? "handoff: taking over"
-          : undefined,
+          : wasHandedOff(ctx)
+            ? "handed off · /handoff next"
+            : undefined,
     );
   }
 
@@ -91,13 +109,25 @@ export default function piHandoff(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("handoff", {
-    description: "Hand this session off to a fresh one in the same window",
+    description:
+      "Hand this session off to a fresh one in the same window, or go back to the previous one",
+    // While suggestions are open, Enter picks one instead of running the command, so offer only what is still to be typed.
+    getArgumentCompletions: (prefix) =>
+      [
+        { value: "back", label: "back", description: "Previous session" },
+        { value: "next", label: "next", description: "Newer session" },
+        { value: "cancel", label: "cancel", description: "Before the switch" },
+      ].filter(
+        ({ value }) => prefix && value !== prefix && value.startsWith(prefix),
+      ),
     handler: async (args, ctx) => {
       if (isOutgoing) return;
       if (args.trim() === SWITCH_ARG) {
         if (pending?.ready) await switchSession(ctx);
         return;
       }
+      if (args.trim() === "back") return goBack(ctx);
+      if (args.trim() === "next") return goToNext(ctx);
       const sessionFile = ctx.sessionManager.getSessionFile();
       if (!sessionFile || !existsSync(sessionFile)) {
         ctx.ui.notify("This session is not saved to disk.", "error");
@@ -125,6 +155,29 @@ export default function piHandoff(pi: ExtensionAPI): void {
     },
   });
 
+  async function goBack(ctx: ExtensionCommandContext): Promise<void> {
+    const link = findLink(ctx.sessionManager);
+    if (!link)
+      return ctx.ui.notify(
+        "This session didn't come from a handoff.",
+        "warning",
+      );
+    if (!existsSync(link.sessionFile))
+      return ctx.ui.notify("The previous session has been deleted.", "error");
+    if (await canLeave(ctx)) await ctx.switchSession(link.sessionFile);
+  }
+
+  async function goToNext(ctx: ExtensionCommandContext): Promise<void> {
+    const next = await findNextSession(ctx);
+    if (!next)
+      return ctx.ui.notify("No newer session came from this one.", "warning");
+    if (!(await canLeave(ctx))) return;
+    await ctx.switchSession(next.file, {
+      withSession: (replaced) =>
+        runCommands(replaced, next.link.commands ?? []),
+    });
+  }
+
   async function switchSession(ctx: ExtensionCommandContext): Promise<void> {
     await ctx.waitForIdle();
     if (!pending?.ready) return;
@@ -139,9 +192,11 @@ export default function piHandoff(pi: ExtensionAPI): void {
       model: model?.id,
       thinking,
       focus,
+      commands,
       confirmed: false,
       finished: false,
     };
+    pi.appendEntry(HANDED_OFF_TYPE, { handedOff: true });
     const result = await ctx.newSession({
       parentSession: link.sessionFile,
       setup: async (manager) => {
@@ -150,18 +205,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
         manager.appendSessionInfo(nextSessionName(previousName));
       },
       withSession: async (next) => {
-        for (const command of commands) {
-          next.ui.notify(`Running ${command}`, "info");
-          // A failed command must not stop the handoff; an error thrown from here would close Pi.
-          try {
-            await next.sendUserMessage(command, {
-              expandPromptTemplates: true,
-              deliverAs: "followUp",
-            });
-          } catch (error) {
-            next.ui.notify(`${command} failed: ${error}`, "warning");
-          }
-        }
+        await runCommands(next, commands);
         // A command may have started a run already.
         try {
           await next.sendMessage(
@@ -169,7 +213,9 @@ export default function piHandoff(pi: ExtensionAPI): void {
               customType: PROMPT_TYPE,
               content: kickoffPrompt(focus, commands),
               display: true,
-              details: { title: `Continuing from "${previousName}"` },
+              details: {
+                title: `Continuing from "${previousName}" · /handoff back to return`,
+              },
             },
             { deliverAs: "followUp", triggerTurn: true },
           );
@@ -178,7 +224,11 @@ export default function piHandoff(pi: ExtensionAPI): void {
         }
       },
     });
-    if (result.cancelled) ctx.ui.notify("Handoff cancelled.", "warning");
+    if (result.cancelled) {
+      pi.appendEntry(HANDED_OFF_TYPE, { handedOff: false });
+      showStatus(ctx);
+      ctx.ui.notify("Handoff cancelled.", "warning");
+    }
   }
 
   // Only a command can replace the session, so the ready call ends the run and this starts the command.
@@ -198,8 +248,16 @@ export default function piHandoff(pi: ExtensionAPI): void {
   // Pi starts a new session on its default model, so carry over the one in use.
   pi.on("session_start", async ({ reason }, ctx) => {
     showStatus(ctx);
-    const link = reason === "new" && findLink(ctx);
-    if (!link) return;
+    const link = findLink(ctx.sessionManager);
+    if (!link || isOutgoing) return;
+    if (reason !== "new") {
+      if (!link.finished && reason !== "reload")
+        ctx.ui.notify(
+          "This session's handoff isn't finished. Send a message to continue it.",
+          "info",
+        );
+      return;
+    }
     const model =
       link.provider &&
       link.model &&
@@ -209,13 +267,52 @@ export default function piHandoff(pi: ExtensionAPI): void {
     pi.setThinkingLevel(link.thinking);
   });
 
+  // Once per visit: the newer session may have moved on between two of them.
+  let toldOfReturn = false;
+  pi.on("before_agent_start", (_event, ctx) => {
+    if (isOutgoing || toldOfReturn || !wasHandedOff(ctx)) return;
+    toldOfReturn = true;
+    return {
+      message: {
+        customType: PROMPT_TYPE,
+        content: returnedPrompt(
+          ctx.sessionManager.getSessionFile()!,
+          ctx.sessionManager.getSessionDir(),
+        ),
+        display: true,
+        details: { title: "Back in a session that was handed off" },
+      },
+    };
+  });
+
   pi.on("session_shutdown", () => outgoing?.stop());
+
+  async function askLate(
+    link: Link,
+    question: string | undefined,
+    ctx: ExtensionContext,
+    signal: AbortSignal | undefined,
+  ): Promise<Answer> {
+    if (!question?.trim()) throw new Error("ask needs a message.");
+    const copy = copySession(link.sessionFile);
+    outgoing = reopen(link, copy, ctx);
+    try {
+      return await outgoing.ask(
+        `${introduction}\n\n${lateQuestionPrompt(question)}`,
+        signal,
+      );
+    } finally {
+      await outgoing?.stop();
+      outgoing = undefined;
+      deleteCopy(copy);
+    }
+  }
 
   pi.registerTool({
     name: "handoff",
     label: "Handoff",
     description:
-      "Hand this session off to a fresh one, which can question it. Started by the user with /handoff, or by you with start if they launched Pi with --handoff-allow. Outgoing session: ready. New session: request, then reply until confirmed, then finish.",
+      "Hand this session off to a fresh one, which can question it. Started by the user with /handoff, or by you with start if they launched Pi with --handoff-allow. Outgoing session: ready. New session: request, then reply until confirmed, then finish. After that, ask is a last resort: it makes the previous session reread its whole context, so look in the files and in its log first.",
     parameters: Type.Object({
       action: StringEnum([
         "start",
@@ -223,11 +320,12 @@ export default function piHandoff(pi: ExtensionAPI): void {
         "request",
         "reply",
         "finish",
+        "ask",
       ] as const),
       message: Type.Optional(
         Type.String({
           description:
-            "start: optional focus for the new session; request: what you have read and done; reply: your understanding and questions",
+            "start: optional focus for the new session; request: what you have read and done; reply: your understanding and questions; ask: one question that stands on its own",
         }),
       ),
       commands: Type.Optional(
@@ -246,7 +344,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
           );
         if (!ctx.sessionManager.getSessionFile())
           throw new Error("This session is not saved to disk.");
-        const previous = findLink(ctx);
+        const previous = findLink(ctx.sessionManager);
         if (previous && !previous.finished)
           throw new Error("Finish the handoff you are receiving first.");
         const focus = message?.trim() ?? "";
@@ -274,9 +372,26 @@ export default function piHandoff(pi: ExtensionAPI): void {
         };
       }
 
-      let link = findLink(ctx);
-      if (!link || link.finished)
-        throw new Error("There is no previous session to talk to.");
+      let link = findLink(ctx.sessionManager);
+      if (!link) throw new Error("There is no previous session to talk to.");
+      if (action === "ask") {
+        if (!link.finished)
+          throw new Error(
+            "The handoff is still going on: use request or reply.",
+          );
+        const answer = await askLate(link, message, ctx, signal);
+        return {
+          content: [{ type: "text", text: answer.text }],
+          details: {
+            usage: answer.usage,
+            summary: "The previous session answered",
+          },
+        };
+      }
+      if (link.finished)
+        throw new Error(
+          `The handoff is finished. Look in the files first, then in the previous session's log: ${link.sessionFile}. If neither has it, use action ask.`,
+        );
       if (action === "finish") {
         if (!link.confirmed)
           throw new Error(
@@ -294,7 +409,12 @@ export default function piHandoff(pi: ExtensionAPI): void {
         });
         showStatus(ctx);
         return {
-          content: [{ type: "text", text: "Handoff finished." }],
+          content: [
+            {
+              type: "text",
+              text: `Handoff finished. If you miss something later, look in the files first, then in the previous session's log: ${link.sessionFile}`,
+            },
+          ],
           details: { summary: "Handoff finished" },
         };
       }
@@ -309,15 +429,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
         link = { ...link, copy: copySession(link.sessionFile) };
         pi.appendEntry(ENTRY_TYPE, link);
       }
-      outgoing ??= new OutgoingSession({
-        ...link,
-        sessionFile: link.copy!.file,
-        cwd: ctx.cwd,
-        extraArgs: [
-          ...launchArgs(process.argv.slice(2)),
-          ctx.isProjectTrusted() ? "--approve" : "--no-approve",
-        ],
-      });
+      outgoing ??= reopen(link, link.copy!, ctx);
       const question =
         action === "request"
           ? requestPrompt(message, link.focus)
@@ -353,6 +465,89 @@ export default function piHandoff(pi: ExtensionAPI): void {
   });
 }
 
+function reopen(
+  link: Link,
+  copy: SessionCopy,
+  ctx: ExtensionContext,
+): OutgoingSession {
+  return new OutgoingSession({
+    ...link,
+    sessionFile: copy.file,
+    cwd: ctx.cwd,
+    extraArgs: [
+      ...launchArgs(process.argv.slice(2)),
+      ctx.isProjectTrusted() ? "--approve" : "--no-approve",
+    ],
+  });
+}
+
+/** Both sessions stay on disk, but leaving stops a running agent, and a session without an answer isn't saved yet. */
+async function canLeave(ctx: ExtensionCommandContext): Promise<boolean> {
+  if (!existsSync(ctx.sessionManager.getSessionFile() ?? "")) {
+    ctx.ui.notify(
+      "Wait for the first answer, so this session is saved.",
+      "warning",
+    );
+    return false;
+  }
+  return (
+    ctx.isIdle() ||
+    ctx.ui.confirm(
+      "Leave this session?",
+      "The agent is still working. Leaving stops it.",
+    )
+  );
+}
+
+async function runCommands(
+  session: ReplacedSessionContext,
+  commands: string[],
+): Promise<void> {
+  for (const command of commands) {
+    session.ui.notify(`Running ${command}`, "info");
+    // A failed command must not stop the rest; an error thrown while Pi switches would close it.
+    try {
+      await session.sendUserMessage(command, {
+        expandPromptTemplates: true,
+        deliverAs: "followUp",
+      });
+    } catch (error) {
+      session.ui.notify(`${command} failed: ${error}`, "warning");
+    }
+  }
+}
+
+/** The latest session this one was handed off to. Forks of this session have the same parent, but no link to it. */
+async function findNextSession(
+  ctx: ExtensionContext,
+): Promise<{ file: string; link: Link } | undefined> {
+  const file = ctx.sessionManager.getSessionFile();
+  const sessions = await SessionManager.list(
+    ctx.cwd,
+    ctx.sessionManager.getSessionDir(),
+  );
+  const children = sessions
+    .filter(({ parentSessionPath }) => file && parentSessionPath === file)
+    .sort((a, b) => b.created.getTime() - a.created.getTime());
+  for (const { path } of children) {
+    const link = findLink(SessionManager.open(path));
+    if (link && link.sessionFile === file) return { file: path, link };
+  }
+  return undefined;
+}
+
+function wasHandedOff(ctx: ExtensionContext): boolean {
+  const entry = ctx.sessionManager
+    .getBranch()
+    .findLast(
+      (entry) =>
+        entry.type === "custom" && entry.customType === HANDED_OFF_TYPE,
+    );
+  return (
+    entry?.type === "custom" && (entry.data as { handedOff: boolean }).handedOff
+  );
+}
+
 /** An unnamed session goes by its first message, as in /resume. */
 function sessionName(ctx: ExtensionContext): string {
   return (
@@ -383,8 +578,10 @@ function firstUserMessage(ctx: ExtensionContext): string | undefined {
   return undefined;
 }
 
-function findLink(ctx: ExtensionContext): Link | undefined {
-  const entry = ctx.sessionManager
+function findLink(
+  sessionManager: ExtensionContext["sessionManager"],
+): Link | undefined {
+  const entry = sessionManager
     .getBranch()
     .findLast(
       (entry) => entry.type === "custom" && entry.customType === ENTRY_TYPE,

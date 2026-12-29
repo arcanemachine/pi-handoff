@@ -298,6 +298,126 @@ describe("finishing", () => {
   });
 });
 
+describe("going back", () => {
+  const go = (where: "back" | "next") =>
+    pi.command({ type: "prompt", message: `/handoff ${where}` });
+  let old: string;
+
+  beforeEach(async () => {
+    old = (await pi.state()).sessionFile;
+    await pi.switchSession("", ["/test-name successor"]);
+  });
+
+  it("goes to the previous session and returns", async () => {
+    const { sessionFile } = await pi.state();
+
+    await go("back");
+    expect((await pi.state()).sessionFile).toBe(old);
+
+    await go("next");
+    expect((await pi.state()).sessionFile).toBe(sessionFile);
+  });
+
+  it("picks up an unfinished handoff on return", async () => {
+    await pi.handoff({ action: "request", message: "Hello" });
+    await go("back");
+    await go("next");
+
+    const result = await pi.handoff({ action: "reply", message: "Right?" });
+
+    expect(result).toMatchObject({ isError: false });
+    expect(result.text).toContain(SECRET);
+  });
+
+  it("tells the old session once that a newer one took over", async () => {
+    await go("back");
+    await pi.prompt("Hello again");
+    await pi.prompt("And again");
+
+    const notices = (await pi.messages()).filter(({ content }) =>
+      JSON.stringify(content).includes("a newer session has carried on"),
+    );
+    // The model repeats only the first message, so this is the notice itself.
+    expect(notices).toHaveLength(1);
+  });
+
+  it("lets the old session work again", async () => {
+    await go("back");
+    // The scripted model acts on the last message only, which the notice would be.
+    await pi.prompt("Hello again");
+
+    await pi.prompt('CALL write {"path":"new.txt","content":"x"}');
+
+    expect(existsSync(join(pi.cwd, "new.txt"))).toBe(true);
+  });
+
+  it("asks an old session that has worked since with that work included", async () => {
+    await pi.handoff({ action: "request", message: "Hello" });
+    await go("back");
+    await pi.prompt("Something new");
+    await go("next");
+
+    const result = await pi.handoff({ action: "reply", message: "Right?" });
+
+    // Before the reply: the secret, the wrap-up, the ready call, the notice and the new message.
+    expect(result.text).toContain("(6 in all)");
+  });
+
+  it("runs the setup commands again on return", async () => {
+    await go("back");
+    await go("next");
+    await pi.command({ type: "set_session_name", name: "other" });
+    await go("back");
+    await go("next");
+
+    expect((await pi.state()).sessionName).toBe("successor");
+  });
+
+  it("goes to the latest of several handoffs, and not to a fork", async () => {
+    await go("back");
+    await pi.switchSession("", ["/test-name second"]);
+    const { sessionFile } = await pi.state();
+    await go("back");
+    await pi.command({ type: "clone" });
+    await pi.prompt("Hello from the fork");
+    await pi.command({ type: "switch_session", sessionPath: old });
+
+    await go("next");
+
+    expect((await pi.state()).sessionFile).toBe(sessionFile);
+  });
+
+  it("stays where there is nowhere to go", async () => {
+    await go("next");
+    expect((await pi.state()).sessionFile).not.toBe(old);
+
+    await go("back");
+    await go("back");
+    expect((await pi.state()).sessionFile).toBe(old);
+  });
+});
+
+describe("a late question", () => {
+  beforeEach(() => pi.switchSession());
+
+  it("is refused while the handoff is going on", async () => {
+    const result = await pi.handoff({ action: "ask", message: "Hello?" });
+
+    expect(result.isError).toBe(true);
+  });
+
+  it("is answered from the old session's context, and leaves no process", async () => {
+    await pi.handoff({ action: "reply", message: "Right?" });
+    await pi.handoff({ action: "finish" });
+
+    const result = await pi.handoff({ action: "ask", message: "Hello?" });
+
+    expect(result).toMatchObject({ isError: false });
+    expect(result.text).toContain(SECRET);
+    expect(pi.outgoingPids()).toHaveLength(0);
+  });
+});
+
 describe("starting without the user", () => {
   it("is refused by default", async () => {
     expect((await pi.handoff({ action: "start" })).isError).toBe(true);
