@@ -34,6 +34,28 @@ describe("wrapping up", () => {
     expect((await pi.state()).sessionFile).toBe(before.sessionFile);
   });
 
+  it("stays when the user says something before the switch", async () => {
+    await pi.prompt("/handoff");
+    const before = await pi.state();
+
+    // The user's message is already waiting when the agent says it is ready.
+    const queue = (message: string) =>
+      pi.command({ type: "prompt", message, streamingBehavior: "followUp" });
+    await pi.command({ type: "prompt", message: "SLOW" });
+    await queue(callHandoff({ action: "ready" }));
+    await queue("Wait, not yet");
+    await until(async () =>
+      JSON.stringify((await pi.messages()).slice(-2)).includes("not yet"),
+    );
+    await until(async () => !(await pi.state()).isStreaming);
+
+    expect((await pi.state()).sessionFile).toBe(before.sessionFile);
+
+    // The handoff is still on, and goes ahead once the agent is ready again.
+    await pi.finishSwitch();
+    expect((await pi.state()).sessionFile).not.toBe(before.sessionFile);
+  });
+
   it("refuses to switch after the user cancels", async () => {
     await pi.prompt("/handoff");
     await pi.command({ type: "prompt", message: "/handoff cancel" });
@@ -50,7 +72,8 @@ describe("switching", () => {
 
     // Nothing of the old conversation comes along, but its file is recorded.
     const { sessionFile } = await pi.state();
-    expect(JSON.stringify(await pi.messages())).not.toContain(SECRET);
+    const contents = (await pi.messages()).map(({ content }) => content);
+    expect(JSON.stringify(contents)).not.toContain(SECRET);
     const header = JSON.parse(
       readFileSync(sessionFile, "utf8").split("\n")[0]!,
     );

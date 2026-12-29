@@ -6,6 +6,7 @@ import type {
 import { StringEnum } from "@earendil-works/pi-ai";
 import { existsSync } from "node:fs";
 import { Type } from "typebox";
+import { renderCall, renderPrompt, renderResult } from "./display.js";
 import {
   copySession,
   deleteCopy,
@@ -24,6 +25,7 @@ import {
 } from "./prompts.js";
 
 const ENTRY_TYPE = "pi-handoff";
+const PROMPT_TYPE = "pi-handoff-prompt";
 const SWITCH_ARG = "--switch";
 const ALLOW_FLAG = "handoff-allow";
 
@@ -45,8 +47,7 @@ interface Link {
 export default function piHandoff(pi: ExtensionAPI): void {
   const isOutgoing = process.env[OUTGOING_ENV] === "1";
   let pending:
-    | { focus: string; ready: boolean; commands: string[] }
-    | undefined;
+    { focus: string; ready: boolean; commands: string[] } | undefined;
   let outgoing: OutgoingSession | undefined;
 
   // The old session is questioned for its full context, so never swap that for a summary unless it no longer fits.
@@ -66,6 +67,20 @@ export default function piHandoff(pi: ExtensionAPI): void {
             reason:
               "Not run, and nothing was sent. This session has been handed off and is read-only: only read works. Write your full answer as plain text; the new session receives exactly that.",
           },
+    );
+  }
+
+  pi.registerMessageRenderer(PROMPT_TYPE, renderPrompt);
+
+  function showStatus(ctx: ExtensionContext): void {
+    const link = findLink(ctx);
+    ctx.ui.setStatus(
+      "handoff",
+      pending
+        ? "handoff: wrapping up · /handoff cancel"
+        : link && !link.finished
+          ? "handoff: taking over"
+          : undefined,
     );
   }
 
@@ -93,20 +108,29 @@ export default function piHandoff(pi: ExtensionAPI): void {
           pending ? "Handoff cancelled." : "No handoff is pending.",
         );
         pending = undefined;
+        showStatus(ctx);
         return;
       }
       pending = { focus: args.trim(), ready: false, commands: [] };
-      pi.sendUserMessage(wrapUpPrompt(pending.focus), {
-        deliverAs: "followUp",
-      });
+      showStatus(ctx);
+      pi.sendMessage(
+        {
+          customType: PROMPT_TYPE,
+          content: wrapUpPrompt(pending.focus),
+          display: true,
+          details: { title: "Handoff: wrapping up this session" },
+        },
+        { deliverAs: "followUp", triggerTurn: true },
+      );
     },
   });
 
   async function switchSession(ctx: ExtensionCommandContext): Promise<void> {
     await ctx.waitForIdle();
-    const { focus, commands } = pending!;
+    if (!pending?.ready) return;
+    const { focus, commands } = pending;
     pending = undefined;
-    const name = nextSessionName(ctx);
+    const previousName = sessionName(ctx);
     const model = ctx.model;
     const thinking = pi.getThinkingLevel();
     const link: Link = {
@@ -123,7 +147,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
       setup: async (manager) => {
         manager.appendCustomEntry(ENTRY_TYPE, link);
         // Before the commands run, so that one of them can still pick another name.
-        manager.appendSessionInfo(name);
+        manager.appendSessionInfo(nextSessionName(previousName));
       },
       withSession: async (next) => {
         for (const command of commands) {
@@ -140,9 +164,15 @@ export default function piHandoff(pi: ExtensionAPI): void {
         }
         // A command may have started a run already.
         try {
-          await next.sendUserMessage(kickoffPrompt(focus, commands), {
-            deliverAs: "followUp",
-          });
+          await next.sendMessage(
+            {
+              customType: PROMPT_TYPE,
+              content: kickoffPrompt(focus, commands),
+              display: true,
+              details: { title: `Continuing from "${previousName}"` },
+            },
+            { deliverAs: "followUp", triggerTurn: true },
+          );
         } catch (error) {
           next.ui.notify(`The handoff could not start: ${error}`, "error");
         }
@@ -152,15 +182,22 @@ export default function piHandoff(pi: ExtensionAPI): void {
   }
 
   // Only a command can replace the session, so the ready call ends the run and this starts the command.
-  pi.on("agent_settled", () => {
+  pi.on("agent_settled", ({ aborted }) => {
+    if (pending && aborted) pending.ready = false;
     if (pending?.ready)
       pi.sendUserMessage(`/handoff ${SWITCH_ARG}`, {
         expandPromptTemplates: true,
       });
   });
 
+  // Something the user says after that, such as "wait", comes first.
+  pi.on("message_start", ({ message }) => {
+    if (pending && message.role === "user") pending.ready = false;
+  });
+
   // Pi starts a new session on its default model, so carry over the one in use.
   pi.on("session_start", async ({ reason }, ctx) => {
+    showStatus(ctx);
     const link = reason === "new" && findLink(ctx);
     if (!link) return;
     const model =
@@ -214,9 +251,10 @@ export default function piHandoff(pi: ExtensionAPI): void {
           throw new Error("Finish the handoff you are receiving first.");
         const focus = message?.trim() ?? "";
         pending = { focus, ready: false, commands: [] };
+        showStatus(ctx);
         return {
           content: [{ type: "text", text: wrapUpPrompt(focus) }],
-          details: undefined,
+          details: { summary: "Wrapping up this session" },
         };
       }
 
@@ -225,8 +263,13 @@ export default function piHandoff(pi: ExtensionAPI): void {
         pending.ready = true;
         pending.commands = commands ?? [];
         return {
-          content: [{ type: "text", text: "Switching to the new session." }],
-          details: undefined,
+          content: [
+            {
+              type: "text",
+              text: "Pi switches to the new session when this turn ends. If the user says something first, answer it, and call ready again once they are happy to switch.",
+            },
+          ],
+          details: { summary: "Switching to the new session" },
           terminate: true,
         };
       }
@@ -244,10 +287,15 @@ export default function piHandoff(pi: ExtensionAPI): void {
         await outgoing?.stop();
         outgoing = undefined;
         if (link.copy) deleteCopy(link.copy);
-        pi.appendEntry(ENTRY_TYPE, { ...link, finished: true });
+        pi.appendEntry(ENTRY_TYPE, {
+          ...link,
+          copy: undefined,
+          finished: true,
+        });
+        showStatus(ctx);
         return {
           content: [{ type: "text", text: "Handoff finished." }],
-          details: undefined,
+          details: { summary: "Handoff finished" },
         };
       }
 
@@ -278,26 +326,42 @@ export default function piHandoff(pi: ExtensionAPI): void {
         isNewCopy ? `${introduction}\n\n${question}` : question,
         signal,
       );
-      if (action === "reply" && !link.confirmed) {
-        // It can hold up the finish only once, so that two sessions that disagree don't go on forever.
-        const rejected = !link.rejected && rejectsUnderstanding(answer.text);
+      const rejects = action === "reply" && rejectsUnderstanding(answer.text);
+      // It can hold up the finish only once, so that two sessions that disagree don't go on forever.
+      if (action === "reply" && !link.confirmed)
         pi.appendEntry(
           ENTRY_TYPE,
-          rejected ? { ...link, rejected: true } : { ...link, confirmed: true },
+          rejects && !link.rejected
+            ? { ...link, rejected: true }
+            : { ...link, confirmed: true },
         );
-      }
       return {
         content: [{ type: "text", text: answer.text }],
-        details: { usage: answer.usage },
+        details: {
+          usage: answer.usage,
+          summary:
+            action === "request"
+              ? "The previous session answered"
+              : rejects
+                ? "The previous session did not confirm"
+                : "The previous session confirmed",
+        },
       };
     },
+    renderCall,
+    renderResult,
   });
 }
 
-/** "Name" is followed by "Name (2)", then "Name (3)". An unnamed session goes by its first message, as in /resume. */
-function nextSessionName(ctx: ExtensionContext): string {
-  const name =
-    ctx.sessionManager.getSessionName() ?? firstUserMessage(ctx) ?? "Handoff";
+/** An unnamed session goes by its first message, as in /resume. */
+function sessionName(ctx: ExtensionContext): string {
+  return (
+    ctx.sessionManager.getSessionName() ?? firstUserMessage(ctx) ?? "Handoff"
+  );
+}
+
+/** "Name" is followed by "Name (2)", then "Name (3)". */
+function nextSessionName(name: string): string {
   const [, base, number] = name.match(/^(.*?)(?: \((\d+)\))?$/s)!;
   return `${base} (${Number(number ?? 1) + 1})`;
 }
