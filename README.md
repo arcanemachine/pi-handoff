@@ -1,6 +1,6 @@
 # pi-handoff
 
-A [Pi](https://pi.dev) extension that replaces a full session with a fresh one, as an alternative to compaction. The new session gets a handoff from the old one before it continues the work.
+A [Pi](https://pi.dev) extension that replaces a full session with a fresh one, as an alternative to compaction. The new session gets a handoff from the old one, reports to you, and waits for your word before it continues the work.
 
 ## Installation
 
@@ -24,7 +24,7 @@ Or load it from a local clone with `pi -e /path/to/pi-handoff/src/index.ts`.
 3. The new session onboards and asks for a handoff. The old one answers from its full context, reopened in a hidden Pi process.
    It gets the same setup and permissions: the old session passes on slash commands to run first, such as `/inter-agent connect <name>`.
 4. The new session checks the handoff against the files, then sends back its understanding. The old one corrects it, and confirms it or not. If not, the new session has to send one more.
-5. The hidden process closes, and the new session reports and continues the work you had already authorized.
+5. The hidden process closes, and the new session touches base: it reports where things stand and what it would do first. It starts when you say so (the kickoff).
 
 `cancel` works until the switch. If you say something just before it, such as "wait", the old session stays until its agent is ready again.
 

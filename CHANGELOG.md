@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- After its report, the new session waits for your word (the kickoff) instead of carrying on by itself.
+
 ## 0.4.1
 
 - Number the names of new sessions as `name-2`, `name-3`, instead of `name (2)`.
