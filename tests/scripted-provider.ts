@@ -33,6 +33,17 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
     refuses ? { cancel: true } : undefined,
   );
 
+  // Takes its time to shut down, which leaves the interrupted session running for a moment.
+  let isSlow = false;
+  pi.registerCommand("test-slow-shutdown", {
+    handler: async () => {
+      isSlow = true;
+    },
+  });
+  pi.on("session_shutdown", async () => {
+    if (isSlow) await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+
   pi.registerCommand("test-run", {
     handler: async () => pi.sendUserMessage("SLOW"),
   });

@@ -25,6 +25,46 @@ describe("wrapping up", () => {
     expect(JSON.stringify(await pi.messages())).toContain("Wrap up now");
   });
 
+  it("still wraps up when the user interrupts a busy agent", async () => {
+    const run = async (command: object) => {
+      const settled = pi.nextEvent((event) => event.type === "agent_settled");
+      await pi.command(command);
+      await settled;
+    };
+    await pi.command({ type: "prompt", message: "HANG" });
+    // This returns only once the agent is idle.
+    const started = pi.command({ type: "prompt", message: "/handoff" });
+    await until(() => pi.footer()?.includes("wrapping up") ?? false);
+
+    // Escape drops what is queued for the agent, and then interrupts it.
+    await pi.command({ type: "clear_queue" });
+    await run({ type: "abort" });
+    await started;
+
+    await until(async () =>
+      JSON.stringify(await pi.messages()).includes("Wrap up now"),
+    );
+  });
+
+  it("doesn't wrap up a session that the user leaves before the agent is idle", async () => {
+    const leaveWith = async (command: object) => {
+      const { sessionFile } = await pi.state();
+      await pi.command({ type: "prompt", message: "/test-slow-shutdown" });
+      await pi.command({ type: "prompt", message: "HANG" });
+      const started = pi.command({ type: "prompt", message: "/handoff" });
+      await until(() => pi.footer()?.includes("wrapping up") ?? false);
+      await pi.command(command);
+      await started;
+      expect((await pi.state()).sessionFile).not.toBe(sessionFile);
+      return readFileSync(sessionFile, "utf8");
+    };
+
+    expect(await leaveWith({ type: "clone" })).not.toContain("Wrap up now");
+    expect(await leaveWith({ type: "new_session" })).not.toContain(
+      "Wrap up now",
+    );
+  });
+
   it("refuses a handoff the user didn't start", async () => {
     const before = await pi.state();
 

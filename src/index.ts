@@ -123,12 +123,17 @@ export default function piHandoff(pi: ExtensionAPI): void {
         showStatus(ctx);
         return;
       }
-      pending = { focus: args.trim(), ready: false, commands: [] };
+      const started = { focus: args.trim(), ready: false, commands: [] };
+      pending = started;
       showStatus(ctx);
+      // Not queued for a busy agent: Escape would drop it without a word.
+      await ctx.waitForIdle();
+      // The user has cancelled, started again or left the session in the meantime.
+      if (pending !== started) return;
       pi.sendMessage(
         {
           customType: PROMPT_TYPE,
-          content: wrapUpPrompt(pending.focus),
+          content: wrapUpPrompt(started.focus),
           display: true,
           details: { title: "Handoff: wrapping up this session" },
         },
@@ -269,6 +274,14 @@ export default function piHandoff(pi: ExtensionAPI): void {
       },
     };
   });
+
+  // Leaving the session drops its handoff. Pi interrupts the agent next, and the wrap-up must not start on that.
+  const dropPending = (_event: unknown, ctx: ExtensionContext) => {
+    pending = undefined;
+    showStatus(ctx);
+  };
+  pi.on("session_before_switch", dropPending);
+  pi.on("session_before_fork", dropPending);
 
   pi.on("session_shutdown", () => outgoing?.stop());
 
