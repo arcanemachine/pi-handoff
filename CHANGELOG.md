@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.4
+
+- Tell the new session to trust the handoff but verify what it can, and to take what it says you said as reliable.
+
 ## 0.6.3
 
 - Clearer footer status, such as `Handoff: Wrapping up... 🤝`. It no longer names `/handoff cancel`, which still works.
