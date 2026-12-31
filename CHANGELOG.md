@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- Clearer footer status, such as `Handoff: Wrapping up... 🤝`. It no longer names `/handoff cancel`, which still works.
+
 ## 0.6.2
 
 - Cancel the handoff when you press Escape while the agent wraps up. Before, it stayed pending until `/handoff cancel`.

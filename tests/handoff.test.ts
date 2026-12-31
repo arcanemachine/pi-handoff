@@ -34,7 +34,7 @@ describe("wrapping up", () => {
     await pi.command({ type: "prompt", message: "HANG" });
     // This returns only once the agent is idle.
     const started = pi.command({ type: "prompt", message: "/handoff" });
-    await until(() => pi.footer()?.includes("wrapping up") ?? false);
+    await until(() => pi.footer()?.includes("Wrapping up") ?? false);
 
     // Escape drops what is queued for the agent, and then interrupts it.
     await pi.command({ type: "clear_queue" });
@@ -52,7 +52,7 @@ describe("wrapping up", () => {
       await pi.command({ type: "prompt", message: "/test-slow-shutdown" });
       await pi.command({ type: "prompt", message: "HANG" });
       const started = pi.command({ type: "prompt", message: "/handoff" });
-      await until(() => pi.footer()?.includes("wrapping up") ?? false);
+      await until(() => pi.footer()?.includes("Wrapping up") ?? false);
       await pi.command(command);
       await started;
       expect((await pi.state()).sessionFile).not.toBe(sessionFile);
@@ -99,7 +99,7 @@ describe("wrapping up", () => {
   it("cancels the handoff when the user interrupts the wrap-up", async () => {
     await pi.prompt("/handoff");
     const before = await pi.state();
-    expect(pi.footer()).toContain("wrapping up");
+    expect(pi.footer()).toBe("Handoff: Wrapping up... 🤝 ");
 
     const cancelled = pi.nextEvent(
       (event) =>
@@ -481,15 +481,15 @@ describe("going back", () => {
 
   it("goes to the previous session and returns", async () => {
     const { sessionFile } = await pi.state();
-    expect(pi.footer()).toBe("handoff: taking over");
+    expect(pi.footer()).toBe("Handoff: Taking over... 🤝 ");
 
     await go("back");
     expect((await pi.state()).sessionFile).toBe(old);
-    expect(pi.footer()).toBe("handed off · /handoff next");
+    expect(pi.footer()).toBe("Handoff: Done · /handoff next 🤝 ");
 
     await go("next");
     expect((await pi.state()).sessionFile).toBe(sessionFile);
-    expect(pi.footer()).toBe("handoff: taking over");
+    expect(pi.footer()).toBe("Handoff: Taking over... 🤝 ");
   });
 
   it("picks up an unfinished handoff on return", async () => {

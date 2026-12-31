@@ -90,11 +90,11 @@ export default function piHandoff(pi: ExtensionAPI): void {
     ctx.ui.setStatus(
       "handoff",
       pending
-        ? "handoff: wrapping up · /handoff cancel"
+        ? "Handoff: Wrapping up... 🤝 "
         : link && !link.finished
-          ? "handoff: taking over"
+          ? "Handoff: Taking over... 🤝 "
           : wasHandedOff(ctx)
-            ? "handed off · /handoff next"
+            ? "Handoff: Done · /handoff next 🤝 "
             : undefined,
     );
   }
@@ -148,7 +148,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
           customType: PROMPT_TYPE,
           content: wrapUpPrompt(started.focus),
           display: true,
-          details: { title: "Handoff: wrapping up this session" },
+          details: { title: "Handoff: Wrapping up this session..." },
         },
         { deliverAs: "followUp", triggerTurn: true },
       );
@@ -557,7 +557,7 @@ async function runCommands(
   commands: string[],
 ): Promise<void> {
   for (const command of commands) {
-    session.ui.notify(`Running ${command}`, "info");
+    session.ui.notify(`Running ${command}...`, "info");
     // A failed command must not stop the rest; an error thrown while Pi switches would close it.
     try {
       await session.sendUserMessage(command, {

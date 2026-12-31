@@ -1,6 +1,6 @@
 {
   "name": "@arcanemachine/pi-handoff",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "Replace a Pi session with a fresh one that questions the old one, instead of compacting",
   "type": "module",
   "keywords": [
