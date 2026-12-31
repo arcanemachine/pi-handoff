@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Cancel the handoff when you press Escape while the agent wraps up. Before, it stayed pending until `/handoff cancel`.
+
 ## 0.6.1
 
 - Follow the project's own wrap-up steps before the switch, and write a handoff file only if the project's instructions ask for one.

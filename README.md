@@ -26,7 +26,7 @@ Or load it from a local clone with `pi -e /path/to/pi-handoff/src/index.ts`.
 4. The new session checks the handoff against the files, then sends back its understanding. The old one corrects it, and confirms it or not. If not, the new session has to send one more.
 5. The hidden process closes, and the new session touches base with a short report: what was done, where things stand, what is next, what to watch out for, and what needs you. It starts when you say so (the kickoff).
 
-`cancel` works until the switch. If you say something just before it, such as "wait", the old session stays until its agent is ready again.
+`cancel` works until the switch, and Escape does the same while the agent wraps up. If the agent was still busy with something else when you typed `/handoff`, Escape stops that and the wrap-up starts. If you say something just before it, such as "wait", the old session stays until its agent is ready again.
 
 While it answers, the old session is read-only: every tool except `read` is blocked. Its tools stay listed, because removing them would miss the prompt cache and reread the whole context at full price.
 

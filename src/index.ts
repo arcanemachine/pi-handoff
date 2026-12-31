@@ -53,7 +53,13 @@ type ReplacedSessionContext = Parameters<
 export default function piHandoff(pi: ExtensionAPI): void {
   const isOutgoing = process.env[OUTGOING_ENV] === "1";
   let pending:
-    | { focus: string; ready: boolean; commands: string[] }
+    | {
+        focus: string;
+        /** The agent has been told to wrap up. Before that, it may still be busy with something else. */
+        wrappingUp: boolean;
+        ready: boolean;
+        commands: string[];
+      }
     | undefined;
   let outgoing: OutgoingSession | undefined;
 
@@ -124,13 +130,19 @@ export default function piHandoff(pi: ExtensionAPI): void {
         showStatus(ctx);
         return;
       }
-      const started = { focus: args.trim(), ready: false, commands: [] };
+      const started = {
+        focus: args.trim(),
+        wrappingUp: false,
+        ready: false,
+        commands: [],
+      };
       pending = started;
       showStatus(ctx);
       // Not queued for a busy agent: Escape would drop it without a word.
       await ctx.waitForIdle();
       // The user has cancelled, started again or left the session in the meantime.
       if (pending !== started) return;
+      started.wrappingUp = true;
       pi.sendMessage(
         {
           customType: PROMPT_TYPE,
@@ -223,8 +235,13 @@ export default function piHandoff(pi: ExtensionAPI): void {
   }
 
   // Only a command can replace the session, so the ready call ends the run and this starts the command.
-  pi.on("agent_settled", ({ aborted }) => {
-    if (pending && aborted) pending.ready = false;
+  pi.on("agent_settled", ({ aborted }, ctx) => {
+    // Escape while it wraps up means stop. Before that, it only ends what the agent was busy with, and the wrap-up follows.
+    if (aborted && pending?.wrappingUp) {
+      pending = undefined;
+      showStatus(ctx);
+      ctx.ui.notify("Handoff cancelled. /handoff starts it again.", "warning");
+    }
     if (pending?.ready)
       pi.sendUserMessage(`/handoff ${SWITCH_ARG}`, {
         expandPromptTemplates: true,
@@ -347,7 +364,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
         if (previous && !previous.finished)
           throw new Error("Finish the handoff you are receiving first.");
         const focus = message?.trim() ?? "";
-        pending = { focus, ready: false, commands: [] };
+        pending = { focus, wrappingUp: true, ready: false, commands: [] };
         showStatus(ctx);
         return {
           content: [{ type: "text", text: wrapUpPrompt(focus) }],

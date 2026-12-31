@@ -96,6 +96,29 @@ describe("wrapping up", () => {
     expect((await pi.state()).sessionFile).not.toBe(before.sessionFile);
   });
 
+  it("cancels the handoff when the user interrupts the wrap-up", async () => {
+    await pi.prompt("/handoff");
+    const before = await pi.state();
+    expect(pi.footer()).toContain("wrapping up");
+
+    const cancelled = pi.nextEvent(
+      (event) =>
+        event.method === "notify" &&
+        String(event.message).startsWith("Handoff cancelled."),
+    );
+    await pi.command({ type: "prompt", message: "HANG" });
+    await pi.command({ type: "abort" });
+    await cancelled;
+    expect(pi.footer()).toBeUndefined();
+
+    // The agent still has the instructions to wrap up, but can no longer switch.
+    await pi.handoff({ action: "ready" });
+    expect(JSON.stringify(await pi.messages())).toContain(
+      "No handoff has been started.",
+    );
+    expect((await pi.state()).sessionFile).toBe(before.sessionFile);
+  });
+
   it("stays when the user interrupts before the switch", async () => {
     await pi.prompt("/handoff");
     const before = await pi.state();
