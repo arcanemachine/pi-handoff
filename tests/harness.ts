@@ -1,4 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import {
   mkdirSync,
   mkdtempSync,
@@ -193,8 +194,14 @@ export class TestPi {
     }
   }
 
-  dispose(): void {
-    this.child.kill("SIGTERM");
+  async dispose(): Promise<void> {
+    // Pi still writes files while it shuts down, which would bring the folder back.
+    const { exitCode, signalCode } = this.child;
+    if (exitCode === null && signalCode === null) {
+      const exited = once(this.child, "exit");
+      this.child.kill("SIGTERM");
+      await exited;
+    }
     rmSync(this.root, { recursive: true, force: true, maxRetries: 5 });
   }
 

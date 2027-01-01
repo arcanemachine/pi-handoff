@@ -817,7 +817,7 @@ describe("starting without the user", () => {
   });
 
   it("is allowed by the settings, until the user says otherwise", async () => {
-    pi.dispose();
+    await pi.dispose();
     pi = new TestPi([], { "pi-handoff": { agentRequestsAllowed: true } });
     await pi.prompt(SECRET);
     expect(await pi.permissionsTold()).toEqual([
@@ -832,7 +832,7 @@ describe("starting without the user", () => {
 
   describe("with --handoff-allow", () => {
     beforeEach(async () => {
-      pi.dispose();
+      await pi.dispose();
       pi = new TestPi(["--handoff-allow"]);
       await pi.prompt(SECRET);
     });
