@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.5
+
+- Keep the handoff active when you press Escape while the agent wraps up, and say so. Since 0.6.2, that cancelled it. `/handoff cancel` still does.
+
 ## 0.6.4
 
 - Tell the new session to trust the handoff but verify what it can, and to take what it says you said as reliable.

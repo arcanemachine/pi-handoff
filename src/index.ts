@@ -236,11 +236,14 @@ export default function piHandoff(pi: ExtensionAPI): void {
 
   // Only a command can replace the session, so the ready call ends the run and this starts the command.
   pi.on("agent_settled", ({ aborted }, ctx) => {
-    // Escape while it wraps up means stop. Before that, it only ends what the agent was busy with, and the wrap-up follows.
-    if (aborted && pending?.wrappingUp) {
-      pending = undefined;
-      showStatus(ctx);
-      ctx.ui.notify("Handoff cancelled. /handoff starts it again.", "warning");
+    // Escape only stops the agent. Before the wrap-up, nothing needs saying: it follows by itself.
+    if (aborted && pending) {
+      pending.ready = false;
+      if (pending.wrappingUp)
+        ctx.ui.notify(
+          "The handoff is still active. Send a message to go on, or use /handoff cancel.",
+          "warning",
+        );
     }
     if (pending?.ready)
       pi.sendUserMessage(`/handoff ${SWITCH_ARG}`, {

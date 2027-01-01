@@ -96,27 +96,38 @@ describe("wrapping up", () => {
     expect((await pi.state()).sessionFile).not.toBe(before.sessionFile);
   });
 
-  it("cancels the handoff when the user interrupts the wrap-up", async () => {
-    await pi.prompt("/handoff");
-    const before = await pi.state();
-    expect(pi.footer()).toBe("Handoff: Wrapping up... 🤝 ");
-
-    const cancelled = pi.nextEvent(
-      (event) =>
-        event.method === "notify" &&
-        String(event.message).startsWith("Handoff cancelled."),
-    );
+  /** Interrupts a run, and returns what the extension then tells the user. */
+  async function interrupt(): Promise<string> {
+    const notice = pi.nextEvent((event) => event.method === "notify");
     await pi.command({ type: "prompt", message: "HANG" });
     await pi.command({ type: "abort" });
-    await cancelled;
-    expect(pi.footer()).toBeUndefined();
+    return (await notice).message;
+  }
 
-    // The agent still has the instructions to wrap up, but can no longer switch.
-    await pi.handoff({ action: "ready" });
-    expect(JSON.stringify(await pi.messages())).toContain(
-      "No handoff has been started.",
-    );
+  it("keeps the handoff when the user interrupts the wrap-up, and says so each time", async () => {
+    const stillActive =
+      "The handoff is still active. Send a message to go on, or use /handoff cancel.";
+    await pi.prompt("/handoff");
+    const before = await pi.state();
+
+    expect(await interrupt()).toBe(stillActive);
+    expect(await interrupt()).toBe(stillActive);
+    expect(pi.footer()).toBe("Handoff: Wrapping up... 🤝 ");
+
+    await pi.prompt("Go on");
     expect((await pi.state()).sessionFile).toBe(before.sessionFile);
+    await pi.finishSwitch();
+    expect((await pi.state()).sessionFile).not.toBe(before.sessionFile);
+  });
+
+  it("can be cancelled after the user interrupts the wrap-up", async () => {
+    await pi.prompt("/handoff");
+    await interrupt();
+
+    await pi.command({ type: "prompt", message: "/handoff cancel" });
+
+    expect(pi.footer()).toBeUndefined();
+    expect((await pi.handoff({ action: "ready" })).isError).toBe(true);
   });
 
   it("stays when the user interrupts before the switch", async () => {
@@ -142,19 +153,30 @@ describe("wrapping up", () => {
     expect((await pi.state()).sessionFile).toBe(before.sessionFile);
   });
 
+  const compactions = (sessionFile: string) =>
+    readFileSync(sessionFile, "utf8").match(/"type":"compaction"/g) ?? [];
+
   it("holds off automatic compaction", async () => {
     const { sessionFile } = await pi.state();
-    const compactions = () =>
-      readFileSync(sessionFile, "utf8").match(/"type":"compaction"/g) ?? [];
 
     await pi.prompt("/handoff");
     await pi.prompt("FULL");
-    expect(compactions()).toHaveLength(0);
+    expect(compactions(sessionFile)).toHaveLength(0);
 
     // Sanity check: without the handoff, the same message does compact.
     await pi.command({ type: "prompt", message: "/handoff cancel" });
     await pi.prompt("FULL");
-    await until(() => compactions().length > 0);
+    await until(() => compactions(sessionFile).length > 0);
+  });
+
+  it("still holds it off after the user interrupts the wrap-up", async () => {
+    const { sessionFile } = await pi.state();
+
+    await pi.prompt("/handoff");
+    await interrupt();
+    await pi.prompt("FULL");
+
+    expect(compactions(sessionFile)).toHaveLength(0);
   });
 
   it("refuses to switch after the user cancels", async () => {
