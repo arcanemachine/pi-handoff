@@ -492,7 +492,7 @@ describe("finishing", () => {
 });
 
 describe("going back", () => {
-  const go = (where: "back" | "next") =>
+  const go = (where: string) =>
     pi.command({ type: "prompt", message: `/handoff ${where}` });
   let old: string;
 
@@ -571,15 +571,27 @@ describe("going back", () => {
     expect((await pi.state()).sessionName).toBe("successor");
   });
 
-  it("asks before it stops a working agent", async () => {
+  it("stops a working agent only when forced", async () => {
     const { sessionFile } = await pi.state();
     await pi.command({ type: "prompt", message: "HANG" });
 
-    await Promise.all([pi.answerConfirm(false), go("back")]);
+    await go("back");
+    expect(pi.notice()).toContain("use /handoff back --force");
+    await go("back --now");
+    expect(pi.notice()).toBe("Usage: /handoff back [-f|--force]");
     expect((await pi.state()).sessionFile).toBe(sessionFile);
 
-    await Promise.all([pi.answerConfirm(true), go("back")]);
+    await go("back --force");
     expect((await pi.state()).sessionFile).toBe(old);
+
+    // It is told of the newer session first.
+    await pi.prompt("Hello");
+    await pi.command({ type: "prompt", message: "HANG" });
+    await go("next");
+    expect(pi.notice()).toContain("use /handoff next --force");
+    expect((await pi.state()).sessionFile).toBe(old);
+    await go("next -f");
+    expect((await pi.state()).sessionFile).toBe(sessionFile);
   });
 
   it("stays in a new session that isn't saved yet", async () => {
@@ -678,6 +690,144 @@ describe("starting without the user", () => {
     expect((await pi.handoff({ action: "start" })).isError).toBe(true);
     // Nothing is pending either, so the session can't switch.
     expect((await pi.handoff({ action: "ready" })).isError).toBe(true);
+  });
+
+  it("is allowed for the session, and the ones that take over from it", async () => {
+    await pi.command({
+      type: "prompt",
+      message: "/handoff agent-driven allow",
+    });
+    expect(pi.notice()).toContain("may hand off by itself during this session");
+    await pi.prompt("Hello");
+    await pi.prompt("Hello again");
+    // Once is enough.
+    expect(await pi.permissionsTold()).toEqual([
+      expect.stringContaining("now lets you hand this session off yourself"),
+    ]);
+
+    await pi.handoff({ action: "start" });
+    await pi.finishSwitch();
+    await pi.handoff({ action: "reply", message: "Right?" });
+    // The handoff comes first.
+    expect(await pi.permissionsTold()).toEqual([]);
+    await pi.handoff({ action: "finish" });
+    expect((await pi.handoff({ action: "start" })).isError).toBe(false);
+    expect(await pi.permissionsTold()).toHaveLength(1);
+    await pi.command({ type: "prompt", message: "/handoff cancel" });
+
+    // Both ways between the two sessions, but not in an unrelated one.
+    await pi.command({ type: "prompt", message: "/handoff back" });
+    // It is told of the newer session first.
+    await pi.prompt("Hello");
+    expect((await pi.handoff({ action: "start" })).isError).toBe(false);
+    await pi.command({ type: "new_session" });
+    await pi.prompt("Hello");
+    expect((await pi.handoff({ action: "start" })).isError).toBe(true);
+    expect(await pi.permissionsTold()).toEqual([]);
+  });
+
+  it("stays allowed when the user goes back before the new session has settled", async () => {
+    await pi.command({
+      type: "prompt",
+      message: "/handoff agent-driven allow",
+    });
+    const { sessionFile } = await pi.state();
+    await pi.handoff({
+      action: "start",
+      message: 'this:\nCALL bash {"command":"sleep 10"}',
+    });
+    await pi.handoff({ action: "ready" });
+    // Its first answer is a command that still runs.
+    await until(
+      async () =>
+        (await pi.state()).sessionFile !== sessionFile &&
+        (await pi.messages()).at(-1)?.role === "assistant",
+    );
+    await pi.command({ type: "prompt", message: "/handoff back --force" });
+    expect((await pi.state()).sessionFile).toBe(sessionFile);
+
+    await pi.prompt("Hello");
+    expect((await pi.handoff({ action: "start" })).isError).toBe(false);
+  });
+
+  it("is allowed one time", async () => {
+    const allowOnce = () =>
+      pi.command({
+        type: "prompt",
+        message: "/handoff agent-driven allow-once",
+      });
+    await allowOnce();
+    expect((await pi.handoff({ action: "start" })).isError).toBe(false);
+    await pi.command({ type: "prompt", message: "/handoff cancel" });
+    await allowOnce();
+    await pi.prompt("Hello");
+    expect(await pi.permissionsTold()).toEqual([
+      expect.stringContaining("one time"),
+      expect.stringContaining("one time"),
+    ]);
+    expect((await pi.handoff({ action: "start" })).isError).toBe(false);
+    await pi.command({ type: "prompt", message: "/handoff cancel" });
+
+    const late = await pi.handoff({ action: "start" });
+    expect(late.isError).toBe(true);
+    expect(late.text).toContain("/handoff agent-driven allow");
+    expect((await pi.permissionsTold()).at(-1)).toContain("no longer");
+  });
+
+  it("keeps the user's choice on a reload, but not a permission for one time", async () => {
+    await pi.command({
+      type: "prompt",
+      message: "/handoff agent-driven allow",
+    });
+    await pi.command({ type: "prompt", message: "/test-reload" });
+    expect((await pi.handoff({ action: "start" })).isError).toBe(false);
+    await pi.command({ type: "prompt", message: "/handoff cancel" });
+
+    await pi.command({ type: "prompt", message: "/handoff agent-driven deny" });
+    await pi.command({
+      type: "prompt",
+      message: "/handoff agent-driven allow-once",
+    });
+    await pi.command({ type: "prompt", message: "/test-reload" });
+    expect((await pi.handoff({ action: "start" })).isError).toBe(true);
+  });
+
+  it("shows what is allowed, and lets the user choose", async () => {
+    const dialog = pi.answerSelect(
+      "allow: Allow the agent to hand off during this session",
+    );
+    await pi.command({ type: "prompt", message: "/handoff agent-driven" });
+    expect((await dialog).title).toBe(
+      "The agent may not hand off by itself (by default)",
+    );
+    await until(() => pi.notice()?.includes("may hand off") ?? false);
+
+    await pi.command({ type: "prompt", message: "/handoff agent-driven on" });
+    expect(pi.notice()).toContain("Usage:");
+  });
+
+  it("can't be allowed by the agent for the next session", async () => {
+    await pi.prompt("/handoff");
+    const result = await pi.handoff({
+      action: "ready",
+      commands: ["/handoff agent-driven allow"],
+    });
+
+    expect(result.isError).toBe(true);
+  });
+
+  it("is allowed by the settings, until the user says otherwise", async () => {
+    pi.dispose();
+    pi = new TestPi([], { "pi-handoff": { agentRequestsAllowed: true } });
+    await pi.prompt(SECRET);
+    expect(await pi.permissionsTold()).toEqual([
+      expect.stringMatching(/^You may hand this session off yourself/),
+    ]);
+    expect((await pi.handoff({ action: "start" })).isError).toBe(false);
+    await pi.command({ type: "prompt", message: "/handoff cancel" });
+
+    await pi.command({ type: "prompt", message: "/handoff agent-driven deny" });
+    expect((await pi.handoff({ action: "start" })).isError).toBe(true);
   });
 
   describe("with --handoff-allow", () => {

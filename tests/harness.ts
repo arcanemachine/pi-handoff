@@ -34,13 +34,13 @@ export class TestPi {
   private nextId = 0;
   private stderr = "";
 
-  constructor(flags: string[] = []) {
+  constructor(flags: string[] = [], settings: object = {}) {
     mkdirSync(this.cwd);
     // Lets a session as short as a test's be compacted.
     mkdirSync(join(this.root, "agent"));
     writeFileSync(
       join(this.root, "agent", "settings.json"),
-      JSON.stringify({ compaction: { keepRecentTokens: 1 } }),
+      JSON.stringify({ compaction: { keepRecentTokens: 1 }, ...settings }),
     );
     const { PI_HANDOFF_OUTGOING: _, ...env } = process.env;
     this.child = spawn(
@@ -149,20 +149,36 @@ export class TestPi {
     )?.statusText;
   }
 
+  /** The extension's latest notification. */
+  notice(): string | undefined {
+    return this.events.findLast(
+      (event) =>
+        event.type === "extension_ui_request" && event.method === "notify",
+    )?.message;
+  }
+
+  /** What the agent was told about starting a handoff by itself, in this session. */
+  async permissionsTold(): Promise<string[]> {
+    return (await this.messages())
+      .filter(({ customType }) => customType === "pi-handoff-permission")
+      .map(({ content }) => content);
+  }
+
+  /** Answers the next selection dialog, and returns it. */
+  async answerSelect(value: string): Promise<any> {
+    const dialog = await this.nextEvent(
+      (event) =>
+        event.type === "extension_ui_request" && event.method === "select",
+    );
+    this.child.stdin!.write(
+      `${JSON.stringify({ type: "extension_ui_response", id: dialog.id, value })}\n`,
+    );
+    return dialog;
+  }
+
   /** Waits for the next event that matches, from now on. */
   nextEvent(match: (event: any) => boolean): Promise<any> {
     return this.waitFor(match, this.events.length);
-  }
-
-  /** Answers the next confirmation dialog. */
-  async answerConfirm(confirmed: boolean): Promise<void> {
-    const { id } = await this.nextEvent(
-      (event) =>
-        event.type === "extension_ui_request" && event.method === "confirm",
-    );
-    this.child.stdin!.write(
-      `${JSON.stringify({ type: "extension_ui_response", id, confirmed })}\n`,
-    );
   }
 
   /** The hidden Pi processes this one has started. */

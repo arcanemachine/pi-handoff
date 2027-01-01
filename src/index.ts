@@ -17,6 +17,7 @@ import {
   type Answer,
   type SessionCopy,
 } from "./outgoing.js";
+import { HandoffPermission, type Permission } from "./permission.js";
 import {
   introduction,
   kickoffPrompt,
@@ -40,7 +41,6 @@ import {
 
 const PROMPT_TYPE = "pi-handoff-prompt";
 const SWITCH_ARG = "--switch";
-const ALLOW_FLAG = "handoff-allow";
 
 type ReplacedSessionContext = Parameters<
   NonNullable<
@@ -62,6 +62,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
       }
     | undefined;
   let outgoing: OutgoingSession | undefined;
+  const permission = new HandoffPermission(pi);
 
   // The old session is questioned for its full context, so never swap that for a summary unless it no longer fits.
   pi.on("session_before_compact", ({ reason }) =>
@@ -99,15 +100,9 @@ export default function piHandoff(pi: ExtensionAPI): void {
     );
   }
 
-  pi.registerFlag(ALLOW_FLAG, {
-    description: "Let the agent start a handoff itself",
-    type: "boolean",
-    default: false,
-  });
-
   pi.registerCommand("handoff", {
     description:
-      "[focus] | back | next | cancel: hand off to a fresh session, or move between sessions",
+      "[focus] | agent-driven | back | cancel | next: hand off to a fresh session, or move between sessions",
     getArgumentCompletions: suggestArguments,
     handler: async (args, ctx) => {
       if (isOutgoing) return;
@@ -115,8 +110,20 @@ export default function piHandoff(pi: ExtensionAPI): void {
         if (pending?.ready) await switchSession(ctx);
         return;
       }
-      if (args.trim() === "back") return goBack(ctx);
-      if (args.trim() === "next") return goToNext(ctx);
+      const [agentDriven, choice] =
+        /^agent-driven(?:\s+(.*))?$/s.exec(args.trim()) ?? [];
+      if (agentDriven) return setPermission(choice, ctx);
+      const [, where, flag] =
+        /^(back|next)(?:\s+(-\S*))?$/.exec(args.trim()) ?? [];
+      if (where) {
+        if (flag && flag !== "-f" && flag !== "--force") {
+          ctx.ui.notify(`Usage: /handoff ${where} [-f|--force]`, "error");
+          return;
+        }
+        return where === "back"
+          ? goBack(ctx, Boolean(flag))
+          : goToNext(ctx, Boolean(flag));
+      }
       const sessionFile = ctx.sessionManager.getSessionFile();
       if (!sessionFile || !existsSync(sessionFile)) {
         ctx.ui.notify("This session is not saved to disk.", "error");
@@ -155,7 +162,34 @@ export default function piHandoff(pi: ExtensionAPI): void {
     },
   });
 
-  async function goBack(ctx: ExtensionCommandContext): Promise<void> {
+  async function setPermission(
+    choice: string | undefined,
+    ctx: ExtensionCommandContext,
+  ): Promise<void> {
+    const picked =
+      choice ??
+      (await ctx.ui.select(
+        permission.describe(),
+        PERMISSION_OPTIONS.map(
+          ({ name, description }) => `${name}: ${description}`,
+        ),
+      ));
+    if (picked === undefined) return;
+    const option = PERMISSION_OPTIONS.find(
+      ({ name }) => name === picked.split(":")[0],
+    );
+    if (option) ctx.ui.notify(permission.set(option.permission));
+    else
+      ctx.ui.notify(
+        "Usage: /handoff agent-driven allow|allow-once|deny",
+        "error",
+      );
+  }
+
+  async function goBack(
+    ctx: ExtensionCommandContext,
+    isForced: boolean,
+  ): Promise<void> {
     const link = findLink(ctx.sessionManager);
     if (!link)
       return ctx.ui.notify(
@@ -164,18 +198,24 @@ export default function piHandoff(pi: ExtensionAPI): void {
       );
     if (!existsSync(link.sessionFile))
       return ctx.ui.notify("The previous session has been deleted.", "error");
-    if (await confirmLeaving(ctx)) await ctx.switchSession(link.sessionFile);
+    if (canLeave(ctx, "back", isForced))
+      await permission.carryOver(() => ctx.switchSession(link.sessionFile));
   }
 
-  async function goToNext(ctx: ExtensionCommandContext): Promise<void> {
+  async function goToNext(
+    ctx: ExtensionCommandContext,
+    isForced: boolean,
+  ): Promise<void> {
     const next = await findNextSession(ctx);
     if (!next)
       return ctx.ui.notify("No newer session came from this one.", "warning");
-    if (!(await confirmLeaving(ctx))) return;
-    await ctx.switchSession(next.file, {
-      withSession: (replaced) =>
-        runCommands(replaced, next.link.commands ?? []),
-    });
+    if (!canLeave(ctx, "next", isForced)) return;
+    await permission.carryOver(() =>
+      ctx.switchSession(next.file, {
+        withSession: (replaced) =>
+          runCommands(replaced, next.link.commands ?? []),
+      }),
+    );
   }
 
   async function switchSession(ctx: ExtensionCommandContext): Promise<void> {
@@ -200,33 +240,35 @@ export default function piHandoff(pi: ExtensionAPI): void {
       handedOff: true,
       sessionId: ctx.sessionManager.getSessionId(),
     });
-    const result = await ctx.newSession({
-      parentSession: link.sessionFile,
-      setup: async (manager) => {
-        manager.appendCustomEntry(LINK_TYPE, link);
-        // Before the commands run, so that one of them can still pick another name.
-        manager.appendSessionInfo(buildNextSessionName(previousName));
-      },
-      withSession: async (next) => {
-        await runCommands(next, commands);
-        // A command may have started a run already.
-        try {
-          await next.sendMessage(
-            {
-              customType: PROMPT_TYPE,
-              content: kickoffPrompt(focus, commands),
-              display: true,
-              details: {
-                title: `Continuing from "${previousName}" · /handoff back to return`,
+    const result = await permission.carryOver(() =>
+      ctx.newSession({
+        parentSession: link.sessionFile,
+        setup: async (manager) => {
+          manager.appendCustomEntry(LINK_TYPE, link);
+          // Before the commands run, so that one of them can still pick another name.
+          manager.appendSessionInfo(buildNextSessionName(previousName));
+        },
+        withSession: async (next) => {
+          await runCommands(next, commands);
+          // A command may have started a run already.
+          try {
+            await next.sendMessage(
+              {
+                customType: PROMPT_TYPE,
+                content: kickoffPrompt(focus, commands),
+                display: true,
+                details: {
+                  title: `Continuing from "${previousName}" · /handoff back to return`,
+                },
               },
-            },
-            { deliverAs: "followUp", triggerTurn: true },
-          );
-        } catch (error) {
-          next.ui.notify(`The handoff could not start: ${error}`, "error");
-        }
-      },
-    });
+              { deliverAs: "followUp", triggerTurn: true },
+            );
+          } catch (error) {
+            next.ui.notify(`The handoff could not start: ${error}`, "error");
+          }
+        },
+      }),
+    );
     if (result.cancelled) {
       pi.appendEntry(HANDED_OFF_TYPE, { handedOff: false });
       showStatus(ctx);
@@ -258,6 +300,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
 
   // Pi starts a new session on its default model, so carry over the one in use.
   pi.on("session_start", async ({ reason }, ctx) => {
+    permission.startSession(reason, ctx);
     showStatus(ctx);
     const link = findLink(ctx.sessionManager);
     if (!link || isOutgoing) return;
@@ -296,6 +339,14 @@ export default function piHandoff(pi: ExtensionAPI): void {
     };
   });
 
+  // Not during a handoff, when it could not start another one anyway.
+  pi.on("before_agent_start", (_event, ctx) => {
+    const link = findLink(ctx.sessionManager);
+    if (isOutgoing || pending || (link && !link.finished)) return;
+    const message = permission.createMessage(ctx);
+    return message && { message };
+  });
+
   // Leaving the session drops its handoff. Pi interrupts the agent next, and the wrap-up must not start on that.
   const dropPending = (_event: unknown, ctx: ExtensionContext) => {
     pending = undefined;
@@ -331,7 +382,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
     name: "handoff",
     label: "Handoff",
     description:
-      "Hand this session off to a fresh one, which can question it. Started by the user with /handoff, or by you with start if they launched Pi with --handoff-allow. Outgoing session: ready. New session: request, then reply until confirmed, then finish. After that, ask is a last resort: it makes the previous session reread its whole context, so look in the files and in its log first.",
+      "Hand this session off to a fresh one, which can question it. The user can type /handoff at any time, with nothing to prepare: you then get the steps for wrapping up, and the switch waits until you call ready. Begin one yourself, with start, only once a message says that you may: the user allows it with /handoff agent-driven, not in words. You get the same steps. New session: request, then reply until confirmed, then finish. After that, ask is a last resort: it makes the previous session reread its whole context, so look in the files and in its log first.",
     parameters: Type.Object({
       action: StringEnum([
         "start",
@@ -357,15 +408,16 @@ export default function piHandoff(pi: ExtensionAPI): void {
     executionMode: "sequential",
     async execute(_id, { action, message, commands }, signal, _onUpdate, ctx) {
       if (action === "start") {
-        if (pi.getFlag(ALLOW_FLAG) !== true)
+        if (permission.current === "denied")
           throw new Error(
-            "The user has not allowed you to start a handoff. They can type /handoff, or launch Pi with --handoff-allow.",
+            "The user has not allowed you to start a handoff. They can type /handoff, or let you with /handoff agent-driven allow. Do not retry; tell the user.",
           );
         if (!ctx.sessionManager.getSessionFile())
           throw new Error("This session is not saved to disk.");
         const previous = findLink(ctx.sessionManager);
         if (previous && !previous.finished)
           throw new Error("Finish the handoff you are receiving first.");
+        permission.use();
         const focus = message?.trim() ?? "";
         pending = { focus, wrappingUp: true, ready: false, commands: [] };
         showStatus(ctx);
@@ -377,6 +429,11 @@ export default function piHandoff(pi: ExtensionAPI): void {
 
       if (action === "ready") {
         if (!pending) throw new Error("No handoff has been started.");
+        // Only the user may give this permission.
+        if (commands?.some((command) => /^\/handoff(\s|$)/.test(command)))
+          throw new Error(
+            "Leave /handoff out of the commands. If the user lets you hand off yourself, the new session may as well.",
+          );
         pending.ready = true;
         pending.commands = commands ?? [];
         return {
@@ -486,6 +543,28 @@ export default function piHandoff(pi: ExtensionAPI): void {
   });
 }
 
+const PERMISSION_OPTIONS: {
+  name: string;
+  permission: Permission;
+  description: string;
+}[] = [
+  {
+    name: "allow",
+    permission: "allowed",
+    description: "Allow the agent to hand off during this session",
+  },
+  {
+    name: "allow-once",
+    permission: "once",
+    description: "Allow the agent to hand off one time",
+  },
+  {
+    name: "deny",
+    permission: "denied",
+    description: "Do not allow the agent to hand off during this session",
+  },
+];
+
 /**
  * With no prefix, Enter closes the menu on the first item, so "(no focus)" keeps
  * `/handoff ` + Enter from starting the wrong option. Once text is typed, offer
@@ -493,6 +572,29 @@ export default function piHandoff(pi: ExtensionAPI): void {
  * else is a focus.
  */
 export function suggestArguments(prefix: string) {
+  const choices = PERMISSION_OPTIONS.map(({ name, description }) => ({
+    value: `agent-driven ${name}`,
+    label: name,
+    description,
+  }));
+  if (prefix.startsWith("agent-driven "))
+    return choices.some(({ value }) => value === prefix)
+      ? []
+      : choices.filter(({ value }) => value.startsWith(prefix));
+  // Only once a dash is typed, so that Enter after "back " does not pick it.
+  const [, where] = /^(back|next) -/.exec(prefix) ?? [];
+  if (where) {
+    const value = `${where} --force`;
+    return value !== prefix && value.startsWith(prefix)
+      ? [
+          {
+            value,
+            label: "--force",
+            description: "Leave even if the agent is working, which stops it",
+          },
+        ]
+      : [];
+  }
   const options = [
     {
       value: "",
@@ -500,19 +602,24 @@ export function suggestArguments(prefix: string) {
       description: "Hand off without a focus, or type one",
     },
     {
+      value: "agent-driven",
+      label: "agent-driven",
+      description: "Control whether the agent may hand off on its own",
+    },
+    {
       value: "back",
       label: "back",
       description: "Go to the previous session",
     },
     {
-      value: "next",
-      label: "next",
-      description: "Return to the newer session",
-    },
-    {
       value: "cancel",
       label: "cancel",
       description: "Stop a handoff before the switch",
+    },
+    {
+      value: "next",
+      label: "next",
+      description: "Return to the newer session",
     },
   ];
   if (!prefix) return options;
@@ -538,21 +645,18 @@ function reopen(
 }
 
 /** Both sessions stay on disk, but leaving stops a running agent, and a session without an answer isn't saved yet. */
-async function confirmLeaving(ctx: ExtensionCommandContext): Promise<boolean> {
-  if (!existsSync(ctx.sessionManager.getSessionFile() ?? "")) {
-    ctx.ui.notify(
-      "Wait for the first answer, so this session is saved.",
-      "warning",
-    );
-    return false;
-  }
-  return (
-    ctx.isIdle() ||
-    ctx.ui.confirm(
-      "Leave this session?",
-      "The agent is still working. Leaving stops it.",
-    )
-  );
+function canLeave(
+  ctx: ExtensionCommandContext,
+  where: "back" | "next",
+  isForced: boolean,
+): boolean {
+  const problem = !existsSync(ctx.sessionManager.getSessionFile() ?? "")
+    ? "Wait for the first answer, so this session is saved."
+    : !isForced && !ctx.isIdle()
+      ? `The agent is still working, and leaving stops it. Wait until it is done, or use /handoff ${where} --force.`
+      : undefined;
+  if (problem) ctx.ui.notify(problem, "warning");
+  return !problem;
 }
 
 async function runCommands(

@@ -1,56 +1,101 @@
 # pi-handoff
 
-A [Pi](https://pi.dev) extension that replaces a full session with a fresh one, as an alternative to compaction. The new session gets a handoff from the old one, reports to you, and waits for your word before it continues the work.
+A [Pi](https://pi.dev) extension that replaces a long session with a fresh one. Compaction leaves you with a summary; here, the new session can ask the old one, which still has its full context, and is corrected before work continues. That costs more tokens, and is worth it when details matter.
+
+> Like this extension? See [my other Pi extensions](https://github.com/arcanemachine/pi-projects).
+
+## Features
+
+- **Nothing to prepare:** Type `/handoff` at any time; the agent wraps up before Pi switches.
+- **Checked understanding:** The new session questions the old one, compares the answers with your files, and has its understanding confirmed.
+- **Report before acting:** The new session reports where things stand and waits for your word.
+- **Way back:** Reopen the old session with `/handoff back`, and return with `/handoff next`.
+- **Agent-driven option:** Let the agent start handoffs on its own (off by default).
 
 ## Installation
 
 ```bash
-pi install git:github.com/arcanemachine/pi-handoff
+pi install npm:@arcanemachine/pi-handoff
 ```
 
-Or load it from a local clone with `pi -e /path/to/pi-handoff/src/index.ts`.
+Then run `/reload` in Pi. Requires Pi 1.10.0+.
+
+## Quick start
+
+No settings or project files are needed. Type this at any time, even while the agent is busy:
+
+```text
+/handoff
+```
+
+Pi does not switch right away. The extension tells the agent how to wrap up: it gets to a safe stopping point, saves its work, and asks you if it needs something. Once it is ready, Pi switches by itself.
+
+The new session has the same model and thinking level. It questions the old one, checks your files, and posts a short report: what is done, where things stand, what is next, and what needs you. It changes nothing until you tell it to continue.
 
 ## Usage
 
+### Focus the next session
+
 ```text
-/handoff [focus]
-/handoff cancel
+/handoff finish the migration tests
+```
+
+Both sessions are told what to focus on.
+
+### Let the agent start handoffs
+
+```text
+/handoff agent-driven allow
+```
+
+Without this, asking the agent in words is not enough: type `/handoff` yourself. `allow` holds for this session and those that take over from it, `allow-once` for a single handoff, and `deny` turns it off. `/handoff agent-driven` alone shows what is allowed and lets you choose.
+
+The new session still waits for you. If you want handoffs at certain points, say so in your project's instructions.
+
+### Go back or cancel
+
+```text
 /handoff back
 /handoff next
+/handoff cancel
 ```
 
-1. The current session wraps up: it finishes its step, commits, updates the plan and does any wrap-up steps of your project's own.
-2. Pi switches to a fresh session in the same window, on the same model and thinking level.
-3. The new session onboards and asks for a handoff. The old one answers from its full context, reopened in a hidden Pi process.
-   It gets the same setup and permissions: the old session passes on slash commands to run first, such as `/inter-agent connect <name>`.
-4. The new session checks the handoff against the files, then sends back its understanding. The old one corrects it, and confirms it or not. If not, the new session has to send one more.
-5. The hidden process closes, and the new session touches base with a short report: what was done, where things stand, what is next, what to watch out for, and what needs you. It starts when you say so (the kickoff).
+`/handoff back` reopens the old session where it ended, and `/handoff next` returns to the newer one. Changes to your files stay, and the old session's agent is told that a newer one has worked since. Both also work during a handoff, once the new session has given its first reply.
 
-`cancel` works until the switch. Escape only stops the agent, and the handoff stays active: send a message to go on, or cancel it. If the agent was still busy with something else when you typed `/handoff`, Escape stops that and the wrap-up starts. If you say something just before it, such as "wait", the old session stays until its agent is ready again.
+Only one session runs at a time, so leaving stops its agent. While it is working, add `-f` or `--force` to leave anyway. To resume, return to that session and send a message.
 
-While it answers, the old session is read-only: every tool except `read` is blocked. Its tools stay listed, because removing them would miss the prompt cache and reread the whole context at full price.
+`/handoff cancel` stops a handoff before the switch. `Escape` only pauses the agent: send a message to continue, or cancel.
 
-### Going back
+## Configuration
 
-`/handoff back` opens the previous session, and `/handoff next` returns to the newer one. Both also work during a handoff, which then continues where it was. Wait for the new session's first answer before you go back. If the agent is working, Pi asks before it stops it. `next` runs the setup commands again.
+To allow agent-driven handoffs by default, add this to `~/.pi/agent/settings.json` (or `<project>/.pi/settings.json` in a trusted project):
 
-The old session is as you left it, since the new one only ever questions a copy. It can work again if you ask it to. Its agent is told that a newer session has taken over, so that the two don't both carry on by themselves.
-
-The new session can also ask the old one a question after the handoff. That is a last resort, because the old session rereads its whole context: the agent is told to look in the files and the old session's log first.
-
-### Letting the agent start it
-
-```bash
-pi --handoff-allow
+```json
+{
+  "pi-handoff": {
+    "agentRequestsAllowed": true
+  }
+}
 ```
 
-The agent can then start a handoff itself, with the same steps. It is off by default. Tell the agent when to do it, for example in your project's instructions. The flag also applies to the sessions that follow in the same window.
+- `agentRequestsAllowed` (default `false`): Allow agent-driven handoffs from the start. Pass `pi --handoff-allow` for one run; `/handoff agent-driven` overrides both.
 
-## Development
+### Project instructions (optional)
 
-```bash
-pnpm run typecheck
-pnpm run test          # real Pi processes with a scripted model, no network
-pnpm run format:check
-node scripts/live.mjs <provider/model>   # a whole handoff on a real model, which costs tokens
+If your project has an `AGENTS.md`, the agent also follows your own steps there for wrapping up, getting a new session up to speed, and formatting the report:
+
+```markdown
+## Handoffs
+
+- **Before handoff:** Update `PLAN.md` and note running background jobs.
+- **New session:** Read `PLAN.md` and check `git status` first.
+- **Report:** Three bullets: done, next, blockers.
 ```
+
+## Limitations
+
+- **Token cost:** The old session reads its full context again for each answer, usually two or three times per handoff and mostly from the prompt cache. If the new session has to ask again later, that can miss the cache.
+- **Nearly full sessions:** Pi's automatic compaction waits while the agent wraps up. Still, don't wait until the context is completely full.
+- **Saved sessions only:** It does not work with `--no-session`, or in an empty session.
+- **Your files:** While wrapping up, the agent may edit files and commit, as your project's rules allow.
+- **Pending handoffs:** `/new`, `/resume`, `/fork`, or `/reload` cancels a handoff before it switches.

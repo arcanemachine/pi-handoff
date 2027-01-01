@@ -71,7 +71,10 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
     streamSimple(model: any, context: any, options: any) {
       const stream = createAssistantMessageEventStream();
       const users = context.messages.filter((m: any) => m.role === "user");
-      const last = context.messages.at(-1);
+      // What the agent is told about its permission comes after the user's words.
+      const last = context.messages.findLast(
+        (m: any) => !textOf(m).includes("hand this session off yourself"),
+      );
       const text = textOf(last);
       const message: AssistantMessage = {
         role: "assistant",

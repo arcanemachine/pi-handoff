@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Add `/handoff agent-driven allow|allow-once|deny`, which controls whether the agent may start a handoff by itself. Without a choice, it shows what is allowed now. It is still off by default.
+- Add the setting `pi-handoff.agentRequestsAllowed`, which does the same as `--handoff-allow`.
+- `/handoff back` and `/handoff next` no longer ask whether to leave while the agent is working. They stay, unless you add `-f` or `--force`, which stops the agent.
+- Tell the agent when it may start a handoff, also with `--handoff-allow`. Before, it could not know.
+- Tell the agent that you can type `/handoff` at any time: it has nothing to prepare, gets the steps for wrapping up then, and the switch waits until it is ready.
+
 ## 0.6.5
 
 - Keep the handoff active when you press Escape while the agent wraps up, and say so. Since 0.6.2, that cancelled it. `/handoff cancel` still does.
