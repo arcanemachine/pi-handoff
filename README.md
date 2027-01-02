@@ -1,6 +1,6 @@
 # pi-handoff
 
-A [Pi](https://pi.dev) extension that replaces a long session with a fresh one. Compaction leaves you with a summary; here, the new session can ask the old one, which still has its full context, and is corrected before work continues. That costs more tokens, and is worth it when details matter.
+A [Pi](https://pi.dev) extension that hands your work over from a long session to a fresh one. The new session starts empty and asks the old one, which still knows everything, what it needs to know. The old one corrects any misunderstanding before work continues.
 
 > Like this extension? See [my other Pi extensions](https://github.com/arcanemachine/pi-projects).
 
@@ -11,6 +11,12 @@ A [Pi](https://pi.dev) extension that replaces a long session with a fresh one. 
 - **Report before acting:** The new session reports where things stand and waits for your word.
 - **Way back:** Reopen the old session with `/handoff back`, and return with `/handoff next`.
 - **Agent-driven option:** Let the agent start handoffs on its own (off by default).
+
+## How is this different from compaction?
+
+Compaction keeps you in the same session and replaces older messages with a summary. If the summary misses something, the agent doesn't know that it's gone.
+
+A handoff starts a new session, which can ask the old one about anything that is unclear. The old one still has its full context, and corrects mistakes before work continues. This takes longer and costs more tokens, so compaction is fine when the details don't matter much.
 
 ## Installation
 
