@@ -442,6 +442,10 @@ describe("finishing", () => {
     const early = await pi.handoff({ action: "finish" });
     await pi.handoff({ action: "reply", message: "Right?" });
     const late = await pi.handoff({ action: "finish" });
+    // The reminder is the last thing before the report.
+    expect(late.text.split("\n").at(-1)).toContain(
+      "Did you follow the onboarding process correctly?",
+    );
 
     expect([early.isError, late.isError]).toEqual([true, false]);
   });

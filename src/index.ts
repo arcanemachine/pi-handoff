@@ -19,6 +19,7 @@ import {
 } from "./outgoing.js";
 import { HandoffPermission, type Permission } from "./permission.js";
 import {
+  finishedMessage,
   introduction,
   kickoffPrompt,
   lateQuestionPrompt,
@@ -488,7 +489,7 @@ export default function piHandoff(pi: ExtensionAPI): void {
           content: [
             {
               type: "text",
-              text: `Handoff finished. If you miss something later, look in the files first, then in the previous session's log: ${link.sessionFile}`,
+              text: finishedMessage(link.sessionFile),
             },
           ],
           details: { summary: "Handoff finished" },

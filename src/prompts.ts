@@ -14,9 +14,9 @@ If something needs the user first, ask and wait. Once you are wrapped up, call t
 export const kickoffPrompt = (focus: string, commands: string[]) =>
   `You are taking over from the previous session in this window, which reached the end of its useful context. The user approved this handoff, and its work is now yours. It is still available, read-only, through the handoff tool.
 
-1. Onboard as the project's instructions say.
+1. Onboard as the project's instructions say. Leave files that are meant for a certain kind of work until that work starts.
 2. Call handoff with action "request". In the message, say what you have read and done so far.
-3. Read the files it names, in order, until you can state the current state and the next action. Check the handoff against what is really there: git status and log, the plan, and whatever it says is finished, passing or running. Look, but change nothing yet.
+3. Read only what it lists for before the report, and skip code, plans and logs meant for later work. If something in the handoff is unclear, ask in step 4 instead of searching. Compare the handoff with what you have read, with git (status, log, local and remote branches), and with what is running. Look, but change nothing yet.
 4. Call handoff with action "reply". Give your understanding of the mission, the state, the next step, what the user has authorized and the limits they set. Say what you checked, everything that didn't match, and your remaining questions. One reply is usually enough, since each answer makes it reread its whole context. If it ends with "Not confirmed", put right what it says and reply once more.
 5. Call handoff with action "finish", then touch base with the user in a short report. If the project's own instructions give a shape for this report, use that; otherwise use this:
 
@@ -32,7 +32,7 @@ export const kickoffPrompt = (focus: string, commands: string[]) =>
 
 If other agents knew the previous session by name, check that you have it, and tell those agents you have taken over. If you could not get it, say so in your report (under **Watch out**).
 
-Then stop and wait for the kickoff: the user's word to start. Until then, start nothing and change nothing, not even work they had already authorized: they may want to change direction first. Trust the handoff, but verify what you can. Treat what it says the user said as reliable.${commands.length ? `\n\nAlready run for you: ${commands.join(", ")}` : ""}${focusLine(focus)}`;
+Then stop and wait for the kickoff: the user's word to start. Until then, start nothing and change nothing, not even work they had already authorized: they may want to change direction first. Trust the handoff: beyond step 3, check a claim when you act on it, not before the report. In the report, don't call something checked that you only know from the handoff. Treat what it says the user said as reliable.${commands.length ? `\n\nAlready run for you: ${commands.join(", ")}` : ""}${focusLine(focus)}`;
 
 /** Opens the first message to a copy of the old session, whichever question that is. */
 export const introduction = `I am the new session that has taken over your work. You are now read-only: only the read tool works, and you must not continue the work. Answer from what you know, as plain text: I receive exactly what you write, so do not use the handoff tool or any messaging tool to reply.`;
@@ -41,6 +41,12 @@ export const lateQuestionPrompt = (question: string) =>
   `The handoff is finished, and I have one more question:
 
 ${question}`;
+
+/** Comes last before the report, by itself: earlier, among the other steps, it would be skipped. */
+export const finishedMessage = (previousSessionFile: string) =>
+  `Handoff finished. If you miss something later, look in the files first, then in the previous session's log: ${previousSessionFile}
+
+Before your report: Did you follow the onboarding process correctly? If not, do any steps you missed.`;
 
 /** For the old session, when the user comes back to it and says something. */
 export const returnedPrompt = (nextSessionFile: string) =>
@@ -62,7 +68,7 @@ Correct anything I have misunderstood, then hand off. Where a file already cover
 - **Authorization**: what the user has approved, declined or not yet decided. Quote them where wording matters, above all limits on what not to do.
 - **Key context**: paths, branch, environment, decisions and constraints.
 - **Other agents**: the name they know you by, and who needs to hear that you were replaced. Skip this if you worked with none.
-- **Files to read**: in priority order, only what the next action needs, leaving out what I have read.
+- **Files to read**, leaving out what I have read, in two lists. **Before the report**: only what my first report to the user still needs, such as the plan, and often nothing; name the sections of long files. **Once the work starts**: what the next action needs.
 - **Insights**: gotchas, rejected approaches, what has not been tried, unverified assumptions, and anything that is not in the files.
 
 Mark your own inferences as inferences. I will reply with my understanding for you to correct.${focusLine(focus)}`;
@@ -75,7 +81,7 @@ ${message}
 ---
 Correct anything wrong or missing above and answer the questions. Compare it with what the user said, above all the limits they set, and with what is unfinished or was never checked. Then add anything you have not told me yet, especially what the user raised late in the session or only in passing.
 
-End with one line of its own: "Confirmed", or "Not confirmed: <why>" if I would do the wrong thing by acting on my understanding, even with your corrections. Small corrections are still "Confirmed".`;
+End with one line of its own: "Confirmed", or "Not confirmed: <why>" if I would do the wrong thing by acting on my understanding, even with your corrections, or if I left out a check that the project requires before the report. Small corrections are still "Confirmed".`;
 
 /** Whether the old session's answer ends in "Not confirmed". An answer without a verdict counts as confirmed. */
 export function rejectsUnderstanding(answer: string): boolean {

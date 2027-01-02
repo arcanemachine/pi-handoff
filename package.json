@@ -1,6 +1,6 @@
 {
   "name": "@arcanemachine/pi-handoff",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Hand your work over to a fresh Pi session, which questions the old one before it continues",
   "type": "module",
   "keywords": [

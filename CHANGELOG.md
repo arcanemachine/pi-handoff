@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+- Before its first report, the new session reads only what the report needs. Files for the next piece of work wait until that work starts, and it asks the old session about anything unclear instead of searching for it.
+- The new session still compares the handoff with git and with what is running, now with remote branches too. It checks other claims when it acts on them, and does not report them as checked.
+- Right before its report, the new session is asked whether it followed the onboarding process correctly, and to do any steps it missed.
+
 ## 0.7.0
 
 - Add `/handoff agent-driven allow|allow-once|deny`, which controls whether the agent may start a handoff by itself. Without a choice, it shows what is allowed now. It is still off by default.

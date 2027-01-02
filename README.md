@@ -36,7 +36,7 @@ No settings or project files are needed. Type this at any time, even while the a
 
 Pi does not switch right away. The extension tells the agent how to wrap up: it gets to a safe stopping point, saves its work, and asks you if it needs something. Once it is ready, Pi switches by itself.
 
-The new session has the same model and thinking level. It questions the old one, checks your files, and posts a short report: what is done, where things stand, what is next, and what needs you. It changes nothing until you tell it to continue.
+The new session has the same model and thinking level. It questions the old one, compares the answers with Git and what is running, and posts a short report: what is done, where things stand, what is next, and what needs you. It changes nothing until you tell it to continue.
 
 ## Usage
 
